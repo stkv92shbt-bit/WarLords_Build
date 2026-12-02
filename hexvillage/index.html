@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hex Village — Arena v4</title>
+<title>Hex Village — Arena v4.1</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -118,10 +118,10 @@
     <div class="cd"><div class="lbl"><span>your health</span><b id="tHp">100</b></div><div class="track big"><div class="fill hp" id="fHp"></div></div></div>
     <div class="cd"><div class="lbl"><span>enemy health</span><b id="tEhp">120</b></div><div class="track big"><div class="fill hp" id="fEhp"></div></div></div>
     <div class="cd"><div class="lbl"><span>stamina &middot; sprint &amp; guard</span><b id="tSt">full</b></div><div class="track big"><div class="fill st" id="fSt"></div></div></div>
-    <div class="cd"><div class="lbl"><span>light 7 dmg</span><b id="tL">ready</b></div><div class="track"><div class="fill ready" id="fL"></div></div></div>
-    <div class="cd"><div class="lbl"><span>heavy 22 dmg</span><b id="tH">ready</b></div><div class="track"><div class="fill ready" id="fH"></div></div></div>
-    <div class="cd"><div class="lbl"><span>slam 16 dmg</span><b id="tI">ready</b></div><div class="track"><div class="fill ready" id="fI"></div></div></div>
-    <div class="cd"><div class="lbl"><span>bolt 11 dmg</span><b id="tO">ready</b></div><div class="track"><div class="fill ready" id="fO"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nL">light</span><b id="tL">ready</b></div><div class="track"><div class="fill ready" id="fL"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nH">heavy</span><b id="tH">ready</b></div><div class="track"><div class="fill ready" id="fH"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nI">slam</span><b id="tI">ready</b></div><div class="track"><div class="fill ready" id="fI"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nO">bolt</span><b id="tO">ready</b></div><div class="track"><div class="fill ready" id="fO"></div></div></div>
   </div>
   <div class="hint">Click the view first. Esc pauses &mdash; maps, cheats and key bindings live in the pause menu.</div>
 </div>
@@ -142,7 +142,8 @@
       <div class="g2"><button id="mGod" aria-pressed="false">Invincible</button>
         <button id="mFreeze" aria-pressed="false">Freeze enemy</button>
         <button id="mRout">Force rout</button>
-        <button id="mCut" aria-pressed="true">Occluder cutout</button></div>
+        <button id="mCut" aria-pressed="true">Occluder cutout</button>
+        <button id="mSpawns" aria-pressed="false">Painted spawns</button></div>
 
       <h3>Jump to nearest</h3>
       <div class="g3"><button data-jump="stone">Stone</button><button data-jump="mud">Mud</button>
@@ -181,7 +182,7 @@ try { THREE = await import('three'); }
 catch (e) { document.getElementById('err').style.display = 'grid'; throw e; }
 
 /* =========================================================================
-   HEX VILLAGE — ARENA v4
+   HEX VILLAGE — ARENA v4.1 (cleanup: ten known bugs fixed, inline tuning named)
    v4: the arena is built from map data (painter JSON, v1 or v2), occluder
    punch-out, sprint with shared stamina, guard locks attacks, light retune,
    enemy flee-and-return, shuffled bags, near spawns, key rebinding.
@@ -200,6 +201,15 @@ const GRAVITY = 19, JUMP_V = 6.2;
 const BLOCK_RISE = 1.6;      // obstacle top above its tile; clears the 1.01 jump apex
 const ACTOR_R = 0.28, TREE_R = 0.3;
 const DEFAULT_HEIGHTS = [-0.25, 0, 0.2, 0.45, 0.7, 1.0, 1.4];
+
+// Feel numbers that were inline in the frame loop. Rates are per second.
+const TUNE = {
+  walkSpeed: 4.3, accelGround: 16, accelAir: 5,
+  sprintMult: 1.6, guardMoveMult: 0.45, bushMult: 0.88,
+  sprintDrain: 0.22, guardDrain: 0.42, staminaRefill: 0.3,   // ~4.5s of sprint from full
+  windedUntil: 0.2,                                          // stamina fraction that ends winded
+  camDist: 60, camFollow: 7, yawEase: 11,
+};
 
 const cfg = { pitch: 39 * Math.PI / 180, pxPerUnit: 64, scale: 2, adaptive: true };
 
@@ -307,7 +317,7 @@ function parseMap(d, name) {
       if (t && !t.b) { t.b = 1; migrated++; }
       continue;
     }
-    const t = tiles.get(key(...Object.values(worldToAxial(x, z))));
+    const a = worldToAxial(x, z), t = tiles.get(key(a.q, a.r));
     const y = t ? t.h : 0;
     if (type === 'tree') out.trees.push({ x, z, y });
     else if (type === 'bush') out.bushes.push({ x, z, y });
@@ -451,7 +461,10 @@ function makeBar(width, color) {
   const g = new THREE.Group();
   const bg = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.13),
     new THREE.MeshBasicMaterial({ color: 0x0d1016, depthTest: false, transparent: true, opacity: 0.85 }));
-  const fg = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.09), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  // Both halves must be transparent: three.js draws opaque before transparent
+  // whatever renderOrder says, so an opaque fill was being covered by its backing.
+  const fg = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.09),
+    new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true }));
   fg.position.z = 0.002; g.add(bg); g.add(fg);
   bg.renderOrder = 999; fg.renderOrder = 1000;
   scene.add(g); return { g, fg, width };
@@ -484,7 +497,7 @@ const P = {
 };
 const E = {
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), vy: 0, air: false, facing: Math.PI,
-  hp: 120, maxHp: 120, flash: 0, dead: 0, state: 'idle', t: 0, atkCd: 0, strafe: 1, hitUsed: false,
+  hp: 120, maxHp: 120, flash: 0, dead: 0, state: 'approach', t: 0, atkCd: 0, strafe: 1, hitUsed: false,
   speed: 3.15, range: 1.7, arcDeg: 110, dmg: 12, kb: 6.5,
   fleeRolled: false, fleeT: 0, fleeTo: null, lastHit: 99,
 };
@@ -503,11 +516,34 @@ function playerStart() {
 function walkable(t) { return t && !t.b && t.t !== TERRAIN.water; }
 function treeClear(x, z) { return !MAP.trees.some(t => Math.hypot(t.x - x, t.z - z) < TREE_R + ACTOR_R + 0.1); }
 
-// Spawn 4-7 tiles from the player, in a direction drawn from a bag of six so
-// successive spawns come from different sides rather than the same corner.
+// By default, spawn 4-7 tiles from the player, in a direction drawn from a bag
+// of six so successive spawns come from different sides rather than the same
+// corner. With "Painted spawns" on, use the map's spawn markers instead.
+let usePaintedSpawns = false;
+const spawnMarkerBag = { map: null, bag: null };
+function paintedSpawn() {
+  if (!MAP.spawns.length) return null;
+  if (spawnMarkerBag.map !== MAP.spawns) {
+    spawnMarkerBag.map = MAP.spawns; spawnMarkerBag.bag = new Bag(MAP.spawns.map((_, i) => i));
+  }
+  for (let i = 0; i < MAP.spawns.length; i++) {
+    const s = MAP.spawns[spawnMarkerBag.bag.next()], t = tileAt(s.x, s.z);
+    if (walkable(t) && treeClear(s.x, s.z) && Math.hypot(s.x - P.pos.x, s.z - P.pos.z) > 3) return { x: s.x, z: s.z, h: t.h };
+  }
+  return null;
+}
+function nearestWalkable(x, z, minD) {
+  let best = null, bd = 1e9;
+  for (const t of MAP.tiles.values()) {
+    if (!walkable(t)) continue;
+    const w = axialToWorld(t.q, t.r), d = Math.hypot(w.x - x, w.z - z);
+    if (d >= minD && d < bd && treeClear(w.x, w.z)) { bd = d; best = { x: w.x, z: w.z, h: t.h }; }
+  }
+  return best;
+}
 function spawnEnemy() {
   const g = tileAt(P.pos.x, P.pos.z), gh = g ? g.h : 0;
-  let spot = null;
+  let spot = usePaintedSpawns ? paintedSpawn() : null;
   for (let attempt = 0; attempt < 6 && !spot; attempt++) {
     const base = spawnDirBag.next() * Math.PI / 3;
     for (const off of [0, 0.35, -0.35, 0.7, -0.7]) {
@@ -526,7 +562,8 @@ function spawnEnemy() {
       if (d > 3 && d < 9) { spot = { x: w.x, z: w.z, h: t.h }; break; }
     }
   }
-  spot = spot || { x: P.pos.x + 4, z: P.pos.z, h: 0 };
+  spot = spot || nearestWalkable(P.pos.x, P.pos.z, 2) || nearestWalkable(P.pos.x, P.pos.z, 0) ||
+    { x: P.pos.x, z: P.pos.z, h: gh };
   E.pos.set(spot.x, spot.h, spot.z); E.vel.set(0, 0, 0); E.vy = 0; E.air = false;
   E.hp = E.maxHp; E.state = 'approach'; E.t = 0; E.atkCd = 0.8; E.dead = 0;
   E.fleeRolled = false; E.fleeTo = null; E.lastHit = 99;
@@ -563,8 +600,9 @@ const bolts = [];
 function fireBolt() {
   const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.3, 4, 8), new THREE.MeshBasicMaterial({ color: 0x8be0ff }));
   m.rotation.x = Math.PI / 2; m.position.copy(P.pos); m.position.y += 0.66; scene.add(m);
-  bolts.push({ m, dir: new THREE.Vector3(Math.sin(P.facing), 0, Math.cos(P.facing)), life: 1.6 });
+  bolts.push({ m, dir: new THREE.Vector3(Math.sin(P.facing), 0, Math.cos(P.facing)), life: ACT.bolt.life });
 }
+function removeBolt(i) { const b = bolts[i]; scene.remove(b.m); b.m.geometry.dispose(); b.m.material.dispose(); bolts.splice(i, 1); }
 const guardDome = new THREE.Mesh(new THREE.SphereGeometry(0.7, 14, 10),
   new THREE.MeshBasicMaterial({ color: 0x6ea8ff, transparent: true, opacity: 0.22 }));
 guardDome.visible = false; scene.add(guardDome);
@@ -572,6 +610,7 @@ guardDome.visible = false; scene.add(guardDome);
 /* ---------- damage ------------------------------------------------------- */
 let godMode = false, freezeAI = false;
 const flashEl = document.getElementById('flash');
+let flashTimer = 0;
 function hurtEnemy(dmg, fromPos, kb) {
   if (E.dead > 0) return;
   const fleeing = E.state === 'flee' || E.state === 'regroup';
@@ -594,7 +633,8 @@ function hurtPlayer(dmg, fromPos, kb) {
   if (P.guarding) { d *= 0.3; k *= 0.25; P.stamina = Math.max(0, P.stamina - 0.22); }
   P.hp -= d; P.flash = 0.2;
   flashEl.style.opacity = P.guarding ? '0.3' : '0.75';
-  setTimeout(() => { flashEl.style.opacity = '0'; }, 90);
+  clearTimeout(flashTimer);                     // overlapping hits restart the fade
+  flashTimer = setTimeout(() => { flashEl.style.opacity = '0'; }, 90);
   const a = angleTo(fromPos, P.pos);
   P.vel.x += Math.sin(a) * k; P.vel.z += Math.cos(a) * k;
   P.rooted = Math.max(P.rooted, 0.2);
@@ -606,15 +646,18 @@ const ACT = {
   light: { cd: 0.272, t: 0, windup: 0.05, root: 0.10, lunge: 2.2, dmg: 7,  range: 1.30, arc: 105, kb: 1.2 },
   heavy: { cd: 0.95,  t: 0, windup: 0.28, root: 0.40, lunge: 4.0, dmg: 22, range: 1.75, arc: 155, kb: 9.5 },
   slam:  { cd: 5.00,  t: 0, windup: 0.22, root: 0.45, lunge: 0,   dmg: 16, radial: 3.1, kb: 11 },
-  bolt:  { cd: 1.20,  t: 0, windup: 0.08, root: 0.14, lunge: 0 },
+  bolt:  { cd: 1.20,  t: 0, windup: 0.08, root: 0.14, lunge: 0,   dmg: 11, speed: 13, life: 1.6, kb: 4 },
 };
+// Horizontal distance. Arcs, bolts and slam all measure on the ground plane
+// until the height-combat rules exist.
+const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const pending = [];
 function resolve(name) {
   const a = ACT[name];
   if (name === 'bolt') { fireBolt(); return; }
   if (a.radial) {
     pulseFx(P.pos, a.radial, 0xffb0e0, 0.5);
-    if (E.dead <= 0 && P.pos.distanceTo(E.pos) < a.radial) hurtEnemy(a.dmg, P.pos, a.kb);
+    if (E.dead <= 0 && flatDist(P.pos, E.pos) < a.radial) hurtEnemy(a.dmg, P.pos, a.kb);
     return;
   }
   arcFx(P.pos, P.facing, a.range, a.arc, name === 'heavy' ? 0xff9b6a : 0xffe08a, name === 'heavy' ? 0.26 : 0.17);
@@ -764,12 +807,13 @@ function startFlee() {
     const d = Math.hypot(w.x - P.pos.x, w.z - P.pos.z);
     if (d > bd && treeClear(w.x, w.z)) { bd = d; best = { x: w.x, z: w.z }; }
   }
-  E.fleeTo = best; E.state = 'flee'; E.fleeT = 0; E.fleeRolled = true;
+  // Every sample can land beside a tree on a crowded map; then stand and regroup.
+  E.fleeTo = best || { x: E.pos.x, z: E.pos.z }; E.state = 'flee'; E.fleeT = 0; E.fleeRolled = true;
 }
 const FLEE_REGEN = 2.0, FLEE_RETURN = 0.40;    // hp per second; fraction of max to come back
 
 function enemyAI(dt) {
-  if (freezeAI) { E.vel.multiplyScalar(Math.exp(-9 * dt)); physics(E, dt); return; }
+  // The death countdown runs even when frozen, so a frozen enemy still respawns.
   if (E.dead > 0) {
     E.dead -= dt;
     enemyArt.g.rotation.z = Math.min(Math.PI / 2, enemyArt.g.rotation.z + dt * 4);
@@ -777,11 +821,12 @@ function enemyAI(dt) {
     E.vel.multiplyScalar(Math.exp(-6 * dt));
     return;
   }
+  if (freezeAI) { E.vel.multiplyScalar(Math.exp(-9 * dt)); physics(E, dt); return; }
   E.t -= dt; E.atkCd = Math.max(0, E.atkCd - dt); E.lastHit += dt;
   const dx = P.pos.x - E.pos.x, dz = P.pos.z - E.pos.z, d = Math.hypot(dx, dz);
   const toP = new THREE.Vector3(dx / (d || 1), 0, dz / (d || 1));
   const steer = (dir, spd) => {
-    const g = tileAt(E.pos.x, E.pos.z), mult = (g ? g.t.speed : 1) * (inBush(E) ? 0.88 : 1);
+    const g = tileAt(E.pos.x, E.pos.z), mult = (g ? g.t.speed : 1) * (inBush(E) ? TUNE.bushMult : 1);
     E.vel.x += (dir.x * spd * mult - E.vel.x) * Math.min(1, dt * 9);
     E.vel.z += (dir.z * spd * mult - E.vel.z) * Math.min(1, dt * 9);
   };
@@ -789,9 +834,6 @@ function enemyAI(dt) {
   const regen = () => { if (E.lastHit > 2) E.hp = Math.min(E.maxHp, E.hp + FLEE_REGEN * dt); };
 
   switch (E.state) {
-    case 'idle':
-      if (d < 9) E.state = 'approach';
-      E.vel.multiplyScalar(Math.exp(-7 * dt)); break;
     case 'approach':
       face();
       if (d > E.range - 0.3) steer(toP, E.speed);
@@ -922,6 +964,11 @@ function resetFight() {
   const s = playerStart(), t = tileAt(s.x, s.z);
   P.pos.set(s.x, t ? t.h : 0, s.z); P.vel.set(0, 0, 0); P.vy = 0; P.air = false;
   P.hp = P.maxHp; P.dead = 0; P.stamina = 1; P.exhausted = false; lockOn = false;
+  P.rooted = 0; P.guardLock = 0; P.sprintBan = 0;
+  // Nothing from the previous fight carries over: queued attacks, bolts, cooldowns.
+  pending.length = 0;
+  for (let i = bolts.length - 1; i >= 0; i--) removeBolt(i);
+  for (const k in ACT) ACT[k].t = 0;
   camTarget.copy(P.pos); spawnEnemy();
 }
 $('mReset').onclick = resetFight;
@@ -929,6 +976,7 @@ const toggle = (id, get, set) => { $(id).onclick = () => { set(!get()); $(id).se
 toggle('mGod', () => godMode, v => godMode = v);
 toggle('mFreeze', () => freezeAI, v => freezeAI = v);
 toggle('mCut', () => CUT.uCutOn.value > 0.5, v => CUT.uCutOn.value = v ? 1 : 0);
+toggle('mSpawns', () => usePaintedSpawns, v => usePaintedSpawns = v);
 $('mRout').onclick = () => { if (E.dead <= 0) { startFlee(); setPaused(false); } };
 
 // Jump-to works on any map: nearest tile of the type, measured from the player.
@@ -989,7 +1037,7 @@ function frame(now) {
   const dt = stepOnce ? 1 / 60 : raw * timeScale;
   stepOnce = false;
 
-  yawCurrent += (yawTarget - yawCurrent) * Math.min(1, dt * 11);
+  yawCurrent += (yawTarget - yawCurrent) * Math.min(1, dt * TUNE.yawEase);
   if (E.dead > 0) lockOn = false;
   if (lockOn) {
     const want = angleTo(P.pos, E.pos);
@@ -1012,13 +1060,13 @@ function frame(now) {
   // until it climbs back past 20%, so it cannot be feathered at zero.
   const wish = (P.rooted > 0 || P.dead > 0) ? new THREE.Vector3() : inputDir();
   if (P.stamina <= 0.001) P.exhausted = true;
-  if (P.exhausted && P.stamina >= 0.2) P.exhausted = false;
+  if (P.exhausted && P.stamina >= TUNE.windedUntil) P.exhausted = false;
   P.guarding = isDown('guard') && !P.exhausted && P.rooted <= 0 && !P.air && P.dead <= 0;
   if (P.wasGuarding && !P.guarding) P.guardLock = 0.12;
   P.wasGuarding = P.guarding;
   P.sprinting = isDown('sprint') && !P.exhausted && !P.guarding && P.sprintBan <= 0 && wish.lengthSq() > 0 && P.dead <= 0;
-  const drain = (P.guarding ? 0.42 : 0) + (P.sprinting ? 0.22 : 0);   // ~4.5s of sprint from full
-  P.stamina = Math.max(0, Math.min(1, P.stamina + (drain > 0 ? -drain : 0.3) * dt));
+  const drain = (P.guarding ? TUNE.guardDrain : 0) + (P.sprinting ? TUNE.sprintDrain : 0);
+  P.stamina = Math.max(0, Math.min(1, P.stamina + (drain > 0 ? -drain : TUNE.staminaRefill) * dt));
   guardDome.visible = P.guarding;
   if (P.guarding) guardDome.position.set(P.pos.x, P.pos.y + 0.66, P.pos.z);
 
@@ -1026,9 +1074,10 @@ function frame(now) {
   const ground = tileAt(P.pos.x, P.pos.z) || { h: 0, t: TERRAIN.grass };
   const terr = ground.t;
   const bush = inBush(P);
-  const top = 4.3 * terr.speed * (P.guarding ? 0.45 : 1) * (P.sprinting ? 1.6 : 1) * (bush ? 0.88 : 1);
+  const top = TUNE.walkSpeed * terr.speed * (P.guarding ? TUNE.guardMoveMult : 1) *
+    (P.sprinting ? TUNE.sprintMult : 1) * (bush ? TUNE.bushMult : 1);
   if (wish.lengthSq() > 0) {
-    const k = 1 - Math.exp(-(P.air ? 5 : 16) * dt);
+    const k = 1 - Math.exp(-(P.air ? TUNE.accelAir : TUNE.accelGround) * dt);
     P.vel.x += (wish.x * top - P.vel.x) * k; P.vel.z += (wish.z * top - P.vel.z) * k;
   } else if (!P.air) {
     const k = Math.exp(-terr.grip * dt); P.vel.x *= k; P.vel.z *= k;
@@ -1064,21 +1113,21 @@ function frame(now) {
   }
   for (let i = bolts.length - 1; i >= 0; i--) {
     const b = bolts[i];
-    b.life -= dt; b.m.position.addScaledVector(b.dir, 13 * dt);
+    b.life -= dt; b.m.position.addScaledVector(b.dir, ACT.bolt.speed * dt);
     b.m.rotation.y = Math.atan2(b.dir.x, b.dir.z);
     const bt = tileAt(b.m.position.x, b.m.position.z);
     let gone = b.life <= 0 || !bt || bt.b || bt.h > b.m.position.y ||
       MAP.trees.some(t => Math.hypot(t.x - b.m.position.x, t.z - b.m.position.z) < TREE_R + 0.1);
     if (!gone && E.dead <= 0 && Math.hypot(b.m.position.x - E.pos.x, b.m.position.z - E.pos.z) < 0.5) {
-      hurtEnemy(11, b.m.position, 4); gone = true;
+      hurtEnemy(ACT.bolt.dmg, b.m.position, ACT.bolt.kb); gone = true;
     }
-    if (gone) { scene.remove(b.m); b.m.geometry.dispose(); b.m.material.dispose(); bolts.splice(i, 1); }
+    if (gone) removeBolt(i);
   }
 
   // --- camera
   const tgt = (lockOn && E.dead <= 0) ? tmpV.lerpVectors(P.pos, E.pos, 0.36) : P.pos;
-  camTarget.lerp(tgt, Math.min(1, dt * 7));
-  const cp = Math.cos(cfg.pitch), sp = Math.sin(cfg.pitch), D = 60;
+  camTarget.lerp(tgt, Math.min(1, dt * TUNE.camFollow));
+  const cp = Math.cos(cfg.pitch), sp = Math.sin(cfg.pitch), D = TUNE.camDist;
   camera.position.set(camTarget.x + cp * Math.sin(yawCurrent) * D, camTarget.y + sp * D + CHAR_H * 0.5,
     camTarget.z + cp * Math.cos(yawCurrent) * D);
   camera.lookAt(camTarget.x, camTarget.y + CHAR_H * 0.5, camTarget.z);
@@ -1123,7 +1172,14 @@ function frame(now) {
 }
 
 layout(); renderControls(); renderBinds();
-window.__arena = { P, E, MAP, CUT };     // console handle for debugging and tests
+// Cooldown labels come from ACT, so a damage retune cannot leave the HUD stale.
+for (const [k, id] of [['light', 'nL'], ['heavy', 'nH'], ['slam', 'nI'], ['bolt', 'nO']]) $(id).textContent = `${k} ${ACT[k].dmg} dmg`;
+// Console handle for debugging and tests. Read-mostly; the setters mirror the dev menu.
+window.__arena = {
+  P, E, MAP, CUT, ACT, TUNE, pending, bolts,
+  resetFight, spawnEnemy, startFlee, trigger, loadMap, proceduralArena,
+  setFreeze: v => { freezeAI = v; }, setPaintedSpawns: v => { usePaintedSpawns = v; },
+};
 $('mapMsg').textContent = loadMap(TEST_MAP_1 || proceduralArena(), TEST_MAP_1 ? 'Test map 1' : 'Arena');
 requestAnimationFrame(frame);
 </script>

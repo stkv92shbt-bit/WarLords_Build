@@ -137,7 +137,7 @@
 
     <h3>Controls</h3>
     <div class="hint">
-      Drag to paint &middot; right&#8209;drag or space&#8209;drag to pan &middot; wheel to zoom<br>
+      Drag to paint &middot; right&#8209;drag or Shift&#8209;drag to pan &middot; wheel to zoom<br>
       1&ndash;7 picks a swatch &middot; Ctrl+Z undo
     </div>
   </div>
@@ -211,7 +211,6 @@ let terrain, height, block;  // Int8Array per tile; block is 0 or 1
 let objects = [];            // {type, x, z} in world units
 
 const key = (q, r) => q + ',' + r;
-const hexDist = (q, r) => Math.max(Math.abs(q), Math.abs(r), Math.abs(-q - r));
 
 function buildMap(newRadius, keepOld) {
   const oldIdx = index, oldT = terrain, oldH = height, oldB = block;
@@ -234,9 +233,9 @@ function buildMap(newRadius, keepOld) {
 }
 
 /* ---------- hex maths ---------- */
-function axialToWorld(q, r) { return { x: SQ3 * (q + r / 2) / SQ3, z: 1.5 * r / SQ3 }; }
-// written out: with circumradius 1/sqrt(3) the flat-to-flat width is 1.0,
+// With circumradius 1/sqrt(3) the flat-to-flat width is 1.0,
 // so x = q + r/2 and z = (1.5/sqrt(3)) * r = 0.8660 * r
+function worldOf(q, r) { return { x: q + r / 2, z: (1.5 / SQ3) * r }; }
 function worldToAxial(x, z) {
   const R = 1 / SQ3;
   const qf = (SQ3 / 3 * x - z / 3) / R, rf = (2 / 3 * z) / R;
@@ -375,12 +374,12 @@ function paintAt(i, isDrag) {
 }
 
 /* ---------- canvas <-> world ---------- */
-function worldOf(q, r) { return { x: q + r / 2, z: (1.5 / SQ3) * r }; }
-function screenOf(q, r) {
-  const w = worldOf(q, r);
-  return { x: cv.width / 2 + (w.x * SQ3 * (1 / SQ3)) * cam.zoom * SQ3 + cam.x,
-           y: cv.height / 2 + w.z * cam.zoom * SQ3 + cam.y };
+// One world unit is cam.zoom * SQ3 pixels, since cam.zoom is pixels per circumradius.
+function worldToScreen(x, z) {
+  return { x: cv.width / 2 + x * cam.zoom * SQ3 + cam.x,
+           y: cv.height / 2 + z * cam.zoom * SQ3 + cam.y };
 }
+function screenOf(q, r) { const w = worldOf(q, r); return worldToScreen(w.x, w.z); }
 function screenToWorld(px, py) {
   return { x: (px - cv.width / 2 - cam.x) / (cam.zoom * SQ3),
            z: (py - cv.height / 2 - cam.y) / (cam.zoom * SQ3) };
@@ -398,10 +397,9 @@ function hexPath(cx, cy, R) {
   ctx.closePath();
 }
 function drawObject(o) {
-  const s = screenOf(0, 0);
-  const px = cv.width / 2 + o.x * cam.zoom * SQ3 + cam.x;
-  const py = cv.height / 2 + o.z * cam.zoom * SQ3 + cam.y;
-  const def = OBJECTS.find(d => d.id === o.type) || OBJECTS[0];
+  const { x: px, y: py } = worldToScreen(o.x, o.z);
+  const def = OBJECTS.find(d => d.id === o.type);
+  if (!def) return;
   const R = cam.zoom * 0.52;
   ctx.fillStyle = def.color; ctx.strokeStyle = '#0a0d12'; ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -660,7 +658,7 @@ $('bErase').onclick = () => { blockPaint = false; $('bPaint').setAttribute('aria
 $('bUndo').onclick = undo;
 $('bClear').onclick = () => {
   snapshot(); terrain.fill(DEFAULT_TERRAIN); height.fill(DEFAULT_HEIGHT); block.fill(0);
-  objects = []; updateCounts(); dirty = true;
+  objects = []; lineStart = null; updateCounts(); dirty = true;
 };
 $('bFit').onclick = () => {
   const span = (radius * 2 + 1) * SQ3;
@@ -690,13 +688,22 @@ function fromJSON(txt) {
   buildMap(d.radius || 15, false);
   $('rad').value = radius; $('radVal').textContent = radius;
   const tk = d.terrainKey || TERRAIN.map(t => t.id);
+  // A file's heightKey maps its tier indices to world heights. Snap each to the
+  // nearest of our tiers, so a hand-edited key reads the way the game reads it.
+  const tierOf = hi => {
+    const world = Array.isArray(d.heightKey) ? d.heightKey[hi | 0] : undefined;
+    if (typeof world !== 'number') return Math.max(0, Math.min(HEIGHTS.length - 1, hi | 0));
+    let best = 0;
+    HEIGHTS.forEach((h, j) => { if (Math.abs(h.world - world) < Math.abs(HEIGHTS[best].world - world)) best = j; });
+    return best;
+  };
   for (const [q, r, ti, hi, bi] of d.tiles) {
     const i = index.get(key(q, r));
     if (i === undefined) continue;
     const id = tk[ti];
     const li = TERRAIN.findIndex(t => t.id === id);
     terrain[i] = li < 0 ? DEFAULT_TERRAIN : li;
-    height[i] = Math.max(0, Math.min(6, hi | 0));
+    height[i] = tierOf(hi);
     block[i] = bi ? 1 : 0;
   }
   const raw = (d.objects || []).map(o =>
@@ -704,14 +711,15 @@ function fromJSON(txt) {
   // Version 1 maps stored obstacles as freehand objects. Snap each one onto its
   // tile so older maps keep their walls instead of losing them.
   objects = [];
-  let migrated = 0;
+  let migrated = 0, dropped = 0;
   for (const o of raw) {
-    if (o.type === 'block') {
-      const i = tileAtWorld(o.x, o.z);
-      if (i !== undefined) { if (!block[i]) migrated++; block[i] = 1; }
-    } else objects.push(o);
+    const i = tileAtWorld(o.x, o.z);
+    if (i === undefined || !OBJECTS.some(d => d.id === o.type)) { dropped++; continue; }  // off-map or unknown
+    if (o.type === 'block') { if (!block[i]) migrated++; block[i] = 1; }
+    else objects.push({ type: o.type, x: o.x, z: o.z });
   }
   if (migrated) console.log('migrated ' + migrated + ' obstacle objects onto tiles');
+  if (dropped) console.log('dropped ' + dropped + ' objects that were off the map or of an unknown type');
   updateCounts(); dirty = true;
 }
 function openIO(kind) {
@@ -761,6 +769,7 @@ try {
   const saved = localStorage.getItem('hexmap.autosave');
   if (saved) fromJSON(saved);
 } catch {}
+undoStack.length = 0;      // restoring the autosave is not an undoable step
 $('bFit').click();
 loop();
 </script>
