@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex Map Painter</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #0d1016;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #cfd6e4; font-size: 12px;
+  }
+  #app { display: grid; grid-template-columns: 232px 1fr; height: 100%; }
+  #side { background: #11151d; border-right: 1px solid #242b38; overflow-y: auto; padding: 12px; }
+  #main { position: relative; overflow: hidden; }
+  canvas { display: block; cursor: crosshair; }
+
+  h2 { margin: 0 0 3px; font-size: 13px; letter-spacing: .08em; color: #e8edf6; }
+  .sub { color: #6f7b8e; font-size: 10px; margin-bottom: 12px; }
+  h3 {
+    margin: 15px 0 6px; font-size: 9px; letter-spacing: .14em;
+    text-transform: uppercase; color: #7f8da6; font-weight: 600;
+  }
+  button {
+    cursor: pointer; background: #1b212c; color: #cfd6e4; border: 1px solid #333c4c;
+    border-radius: 4px; padding: 5px 7px; font: inherit; font-size: 11px; text-align: left;
+  }
+  button:hover { background: #242c39; }
+  button[aria-pressed=true] { background: #2d4fa0; border-color: #4a70cc; color: #fff; }
+  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .g3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+  .wide { width: 100%; text-align: center; }
+  .sw {
+    display: flex; align-items: center; gap: 7px; width: 100%;
+    padding: 4px 6px; margin-bottom: 3px;
+  }
+  .chip { width: 15px; height: 15px; border-radius: 3px; border: 1px solid #0008; flex: none; }
+  .sw .nm { flex: 1; }
+  .sw .nt { color: #6f7b8e; font-size: 9px; }
+  .row { display: flex; justify-content: space-between; color: #8e9ab0; padding: 1px 0; }
+  .row b { color: #e8edf6; font-weight: 500; }
+  input[type=range] { width: 100%; accent-color: #5b8cff; }
+  .hint { color: #6f7b8e; font-size: 10px; line-height: 1.6; margin-top: 4px; }
+
+  #hover {
+    position: absolute; left: 10px; bottom: 10px;
+    background: rgba(13,16,22,.9); border: 1px solid #2a3140;
+    border-radius: 5px; padding: 6px 9px; pointer-events: none; font-size: 10px;
+  }
+  #io {
+    position: absolute; inset: 0; display: none; place-items: center;
+    background: rgba(6,8,12,.8); backdrop-filter: blur(3px);
+  }
+  #io.on { display: grid; }
+  #iobox {
+    width: min(640px, 86vw); background: #11151d;
+    border: 1px solid #333c4c; border-radius: 8px; padding: 16px;
+  }
+  textarea {
+    width: 100%; height: 230px; background: #0b0e14; color: #b9c4d6;
+    border: 1px solid #2a3140; border-radius: 5px; padding: 8px;
+    font: inherit; font-size: 10px; resize: vertical;
+  }
+  .iorow { display: flex; gap: 6px; margin-top: 9px; align-items: center; }
+  .iorow button { flex: none; }
+  #iomsg { color: #6f7b8e; font-size: 10px; flex: 1; }
+  input[type=file] { font: inherit; font-size: 10px; color: #8e9ab0; max-width: 190px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h2>Hex Map Painter</h2>
+    <div class="sub">Draws maps for the arena. Export, then load in game.</div>
+
+    <h3>Mode</h3>
+    <div class="g3">
+      <button id="modeTerrain" aria-pressed="true">Terrain</button>
+      <button id="modeObjects" aria-pressed="false">Objects</button>
+      <button id="modeHeight"  aria-pressed="false">Height</button>
+    </div>
+
+    <div id="paintTools">
+      <h3>Tool</h3>
+      <div class="g2">
+        <button id="tBrush"  aria-pressed="true">Brush</button>
+        <button id="tLine"   aria-pressed="false">Line</button>
+        <button id="tFill"   aria-pressed="false">Fill</button>
+        <button id="tBorder" aria-pressed="false">Border</button>
+      </div>
+      <h3>Brush size <span id="bsVal" style="float:right;color:#e8edf6">1</span></h3>
+      <input type="range" id="bs" min="1" max="4" step="1" value="1">
+    </div>
+
+    <div id="palTerrain">
+      <h3>Terrain</h3>
+      <div id="terrSw"></div>
+    </div>
+
+    <div id="palHeight" style="display:none">
+      <h3>Height &mdash; warm is high</h3>
+      <div id="hgtSw"></div>
+    </div>
+
+    <div id="palObjects" style="display:none">
+      <h3>Objects &mdash; freehand</h3>
+      <div id="objSw"></div>
+      <div id="objHint" class="hint">Click to place. Right&#8209;click an object to delete it. Objects are not snapped to the grid.</div>
+      <div id="blockCtl" style="display:none">
+        <div class="g2" style="margin-top:6px">
+          <button id="bPaint" aria-pressed="true">Paint</button>
+          <button id="bErase" aria-pressed="false">Erase</button>
+        </div>
+        <div class="hint">Obstacles are full tiles. Drag to draw a wall, right&#8209;drag to rub it out.</div>
+      </div>
+    </div>
+
+    <h3>Map overlay <span id="ovVal" style="float:right;color:#e8edf6">25%</span></h3>
+    <input type="range" id="ov" min="0" max="70" step="5" value="25">
+    <div class="hint">How strongly the other layers show through. Whichever mode you are in stays the most visible. Zero isolates the current layer.</div>
+
+    <h3>Map</h3>
+    <div class="row"><span>radius</span><b id="radVal">15</b></div>
+    <input type="range" id="rad" min="5" max="20" step="1" value="15">
+    <div class="row" style="flex-direction:column;gap:1px"><span>contents</span><b id="tileCount">&mdash;</b></div>
+    <div class="g2" style="margin-top:7px">
+      <button id="bUndo">Undo</button>
+      <button id="bClear">Clear</button>
+    </div>
+    <div class="g2" style="margin-top:4px">
+      <button id="bExport">Export</button>
+      <button id="bImport">Import</button>
+    </div>
+    <button class="wide" id="bFit" style="margin-top:4px">Fit to view</button>
+
+    <h3>Controls</h3>
+    <div class="hint">
+      Drag to paint &middot; right&#8209;drag or space&#8209;drag to pan &middot; wheel to zoom<br>
+      1&ndash;7 picks a swatch &middot; Ctrl+Z undo
+    </div>
+  </div>
+
+  <div id="main">
+    <canvas id="cv"></canvas>
+    <div id="hover">&mdash;</div>
+    <div id="io"><div id="iobox">
+      <h2 id="ioTitle">Export</h2>
+      <div class="sub" id="ioSub"></div>
+      <textarea id="ioText" spellcheck="false"></textarea>
+      <div class="iorow">
+        <button id="ioCopy">Copy</button>
+        <button id="ioLoad" style="display:none">Load pasted</button>
+        <input type="file" id="ioFile" accept=".json,application/json" style="display:none">
+        <span id="iomsg"></span>
+        <button id="ioClose">Close</button>
+      </div>
+    </div></div>
+  </div>
+</div>
+
+<script>
+/* ==========================================================================
+   HEX MAP PAINTER
+   Pointy-top axial hexes, matching the arena exactly:
+     circumradius R, flat-to-flat width = sqrt(3) * R = 1.0 world unit
+     x = sqrt(3) * R * (q + r/2)      z = 1.5 * R * r
+   Objects are stored in world units so the game can place them directly.
+   ========================================================================== */
+
+const SQ3 = Math.sqrt(3);
+
+const TERRAIN = [
+  { id: 'grass', name: 'Grass', color: '#4C7A3F' },
+  { id: 'mud',   name: 'Mud',   color: '#7A6245' },
+  { id: 'water', name: 'Water', color: '#2F5A77' },
+  { id: 'stone', name: 'Stone', color: '#8A8F99' },
+  { id: 'slick', name: 'Slick', color: '#B8CBD8' },
+];
+
+// Seven tiers, violet lowest to red highest, read like a topographic map.
+// `world` is the height in game units. Jump apex is 1.01 and a walkable step
+// up is 0.25, which is what the notes refer to.
+const HEIGHTS = [
+  { tier: 1, name: 'Violet', color: '#7C4DD6', world: -0.25, note: 'sunken' },
+  { tier: 2, name: 'Indigo', color: '#4A47C8', world:  0.00, note: 'ground' },
+  { tier: 3, name: 'Blue',   color: '#2F7FD4', world:  0.20, note: 'step up' },
+  { tier: 4, name: 'Green',  color: '#3FA85F', world:  0.45, note: 'jump' },
+  { tier: 5, name: 'Yellow', color: '#DCC53B', world:  0.70, note: 'jump' },
+  { tier: 6, name: 'Orange', color: '#E0863B', world:  1.00, note: 'high' },
+  { tier: 7, name: 'Red',    color: '#CF4343', world:  1.40, note: 'blocked' },
+];
+
+const OBJECTS = [
+  { id: 'tree',   name: 'Tree',         color: '#2E7D46', shape: 'cone' },
+  { id: 'bush',   name: 'Bush',         color: '#6FAE55', shape: 'circle' },
+  { id: 'block',  name: 'Obstacle',     color: '#4A5260', shape: 'hex', tile: true },
+  { id: 'spawn',  name: 'Enemy spawn',  color: '#E8513F', shape: 'diamond' },
+  { id: 'start',  name: 'Player start', color: '#3FC46A', shape: 'star' },
+];
+
+const DEFAULT_TERRAIN = 0;   // grass
+const DEFAULT_HEIGHT  = 1;   // indigo, ground level
+
+/* ---------- map state ---------- */
+let radius = 15;
+let index = new Map();       // "q,r" -> i
+let list = [];               // [{q,r}]
+let terrain, height, block;  // Int8Array per tile; block is 0 or 1
+let objects = [];            // {type, x, z} in world units
+
+const key = (q, r) => q + ',' + r;
+const hexDist = (q, r) => Math.max(Math.abs(q), Math.abs(r), Math.abs(-q - r));
+
+function buildMap(newRadius, keepOld) {
+  const oldIdx = index, oldT = terrain, oldH = height, oldB = block;
+  radius = newRadius;
+  index = new Map(); list = [];
+  for (let q = -radius; q <= radius; q++) {
+    const lo = Math.max(-radius, -q - radius), hi = Math.min(radius, -q + radius);
+    for (let r = lo; r <= hi; r++) { index.set(key(q, r), list.length); list.push({ q, r }); }
+  }
+  terrain = new Int8Array(list.length).fill(DEFAULT_TERRAIN);
+  height  = new Int8Array(list.length).fill(DEFAULT_HEIGHT);
+  block   = new Int8Array(list.length);
+  if (keepOld && oldIdx) {
+    for (const [k, oi] of oldIdx) {
+      const ni = index.get(k);
+      if (ni !== undefined) { terrain[ni] = oldT[oi]; height[ni] = oldH[oi]; block[ni] = oldB[oi]; }
+    }
+    objects = objects.filter(o => tileAtWorld(o.x, o.z) !== undefined);
+  }
+}
+
+/* ---------- hex maths ---------- */
+function axialToWorld(q, r) { return { x: SQ3 * (q + r / 2) / SQ3, z: 1.5 * r / SQ3 }; }
+// written out: with circumradius 1/sqrt(3) the flat-to-flat width is 1.0,
+// so x = q + r/2 and z = (1.5/sqrt(3)) * r = 0.8660 * r
+function worldToAxial(x, z) {
+  const R = 1 / SQ3;
+  const qf = (SQ3 / 3 * x - z / 3) / R, rf = (2 / 3 * z) / R;
+  let rx = Math.round(qf), ry = Math.round(-qf - rf), rz = Math.round(rf);
+  const dx = Math.abs(rx - qf), dy = Math.abs(ry - (-qf - rf)), dz = Math.abs(rz - rf);
+  if (dx > dy && dx > dz) rx = -ry - rz; else if (dy > dz) ry = -rx - rz; else rz = -rx - ry;
+  return { q: rx, r: rz };
+}
+function tileAtWorld(x, z) { const a = worldToAxial(x, z); return index.get(key(a.q, a.r)); }
+const NEIGHBOURS = [[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+function ring(q, r, n) {               // all tiles within n steps
+  const out = [];
+  for (let dq = -n; dq <= n; dq++)
+    for (let dr = Math.max(-n, -dq - n); dr <= Math.min(n, -dq + n); dr++) {
+      const i = index.get(key(q + dq, r + dr));
+      if (i !== undefined) out.push(i);
+    }
+  return out;
+}
+function hexLine(a, b) {               // tiles along a line, for the Line tool
+  const n = Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r),
+                     Math.abs((-a.q - a.r) - (-b.q - b.r)));
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const t = n === 0 ? 0 : i / n;
+    const q = a.q + (b.q - a.q) * t, r = a.r + (b.r - a.r) * t;
+    let rx = Math.round(q), ry = Math.round(-q - r), rz = Math.round(r);
+    const dx = Math.abs(rx - q), dy = Math.abs(ry - (-q - r)), dz = Math.abs(rz - r);
+    if (dx > dy && dx > dz) rx = -ry - rz; else if (dy > dz) ry = -rx - rz; else rz = -rx - ry;
+    const idx = index.get(key(rx, rz));
+    if (idx !== undefined) out.push(idx);
+  }
+  return out;
+}
+
+/* ---------- editor state ---------- */
+let mode = 'terrain';                  // terrain | objects | height
+let tool = 'brush';                    // brush | line | fill | border
+let brushSize = 1;
+let selTerrain = 0, selHeight = 1, selObject = 0;
+let overlayAlpha = 0.25;            // terrain seen through height mode
+let cam = { x: 0, y: 0, zoom: 17 };    // zoom = pixels per circumradius
+let hoverIdx = -1, lineStart = null;
+let painting = false, eraseStroke = false, panning = false, panFrom = null;
+let blockPaint = true;      // Paint vs Erase for the obstacle layer
+const undoStack = [];
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+
+function snapshot() {
+  undoStack.push({ r: radius, t: terrain.slice(), h: height.slice(), b: block.slice(), o: JSON.parse(JSON.stringify(objects)) });
+  if (undoStack.length > 40) undoStack.shift();
+}
+function undo() {
+  const s = undoStack.pop(); if (!s) return;
+  if (s.r !== radius) { buildMap(s.r, false); $('rad').value = s.r; $('radVal').textContent = s.r; }
+  terrain = s.t; height = s.h; block = s.b || new Int8Array(list.length); objects = s.o;
+  dirty = true; updateCounts();
+}
+
+/* ---------- painting ---------- */
+// Obstacles are a tile layer, not freehand objects: selecting Obstacle in the
+// Objects palette switches the cursor to snapped hex painting with the normal
+// brush tools, and the Paint/Erase toggle decides what a stroke writes.
+function obstacleMode() { return mode === 'objects' && !!OBJECTS[selObject].tile; }
+function activeField() {
+  if (mode === 'height') return height;
+  if (obstacleMode()) return block;
+  return terrain;
+}
+function activeValue() {
+  if (mode === 'height') return selHeight;
+  if (obstacleMode()) return (blockPaint && !eraseStroke) ? 1 : 0;
+  return selTerrain;
+}
+function applyTiles(indices) {
+  const f = activeField(), v = activeValue();
+  for (const i of indices) f[i] = v;
+}
+function floodFill(start) {
+  const field = activeField();
+  const from = field[start];
+  const to = activeValue();
+  if (from === to) return [];
+  const out = [], seen = new Set([start]), stack = [start];
+  while (stack.length) {
+    const i = stack.pop(); out.push(i);
+    const { q, r } = list[i];
+    for (const [dq, dr] of NEIGHBOURS) {
+      const n = index.get(key(q + dq, r + dr));
+      if (n !== undefined && !seen.has(n) && field[n] === from) { seen.add(n); stack.push(n); }
+    }
+  }
+  return out;
+}
+// Border: find the contiguous region the click lands in, then return only the
+// tiles on its inside edge -- those touching a different value or the map rim.
+function borderOf(start) {
+  const field = activeField();
+  const from = field[start];
+  const region = new Set(), stack = [start];
+  region.add(start);
+  while (stack.length) {
+    const i = stack.pop();
+    const { q, r } = list[i];
+    for (const [dq, dr] of NEIGHBOURS) {
+      const n = index.get(key(q + dq, r + dr));
+      if (n !== undefined && !region.has(n) && field[n] === from) { region.add(n); stack.push(n); }
+    }
+  }
+  const edge = [];
+  for (const i of region) {
+    const { q, r } = list[i];
+    let isEdge = false;
+    for (const [dq, dr] of NEIGHBOURS) {
+      const n = index.get(key(q + dq, r + dr));
+      if (n === undefined || field[n] !== from) { isEdge = true; break; }
+    }
+    if (isEdge) edge.push(i);
+  }
+  return edge;
+}
+function paintAt(i, isDrag) {
+  if (i === undefined || i < 0) return;
+  const { q, r } = list[i];
+  if (tool === 'brush')       applyTiles(ring(q, r, brushSize - 1));
+  else if (tool === 'fill')   { if (isDrag) return; applyTiles(floodFill(i)); }
+  else if (tool === 'border') { if (isDrag) return; applyTiles(borderOf(i)); }
+  else if (tool === 'line') {
+    if (isDrag) return;
+    if (!lineStart) { lineStart = { q, r }; return; }
+    applyTiles(hexLine(lineStart, { q, r })); lineStart = null;
+  }
+  dirty = true;
+}
+
+/* ---------- canvas <-> world ---------- */
+function worldOf(q, r) { return { x: q + r / 2, z: (1.5 / SQ3) * r }; }
+function screenOf(q, r) {
+  const w = worldOf(q, r);
+  return { x: cv.width / 2 + (w.x * SQ3 * (1 / SQ3)) * cam.zoom * SQ3 + cam.x,
+           y: cv.height / 2 + w.z * cam.zoom * SQ3 + cam.y };
+}
+function screenToWorld(px, py) {
+  return { x: (px - cv.width / 2 - cam.x) / (cam.zoom * SQ3),
+           z: (py - cv.height / 2 - cam.y) / (cam.zoom * SQ3) };
+}
+
+/* ---------- drawing ---------- */
+let dirty = true;
+function hexPath(cx, cy, R) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 180) * (60 * i - 30);
+    const x = cx + R * Math.cos(a), y = cy + R * Math.sin(a);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.closePath();
+}
+function drawObject(o) {
+  const s = screenOf(0, 0);
+  const px = cv.width / 2 + o.x * cam.zoom * SQ3 + cam.x;
+  const py = cv.height / 2 + o.z * cam.zoom * SQ3 + cam.y;
+  const def = OBJECTS.find(d => d.id === o.type) || OBJECTS[0];
+  const R = cam.zoom * 0.52;
+  ctx.fillStyle = def.color; ctx.strokeStyle = '#0a0d12'; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  if (def.shape === 'cone') {
+    ctx.moveTo(px, py - R * 1.15); ctx.lineTo(px + R * .72, py + R * .62);
+    ctx.lineTo(px - R * .72, py + R * .62); ctx.closePath();
+  } else if (def.shape === 'circle') {
+    ctx.arc(px, py, R * .66, 0, Math.PI * 2);
+  } else if (def.shape === 'hex') {
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 180) * (60 * i - 30);
+      const x = px + R * .9 * Math.cos(a), y = py + R * .9 * Math.sin(a);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+  } else if (def.shape === 'diamond') {
+    ctx.moveTo(px, py - R); ctx.lineTo(px + R * .78, py);
+    ctx.lineTo(px, py + R); ctx.lineTo(px - R * .78, py); ctx.closePath();
+  } else {
+    for (let i = 0; i < 10; i++) {
+      const a = (Math.PI / 180) * (36 * i - 90), rr = i % 2 ? R * .45 : R;
+      const x = px + rr * Math.cos(a), y = py + rr * Math.sin(a);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+  }
+  ctx.fill(); ctx.stroke();
+}
+function draw() {
+  ctx.fillStyle = mode === 'height' ? '#0a0c12' : '#141821';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  const R = cam.zoom;
+  const ov = overlayAlpha;
+  const heightMode = mode === 'height';
+  // Every mode draws every layer. The active one is the opaque base; the other
+  // tile layer washes over it at the overlay strength, and objects sit on top
+  // at full strength only in Objects mode.
+  const baseOf = i => heightMode ? HEIGHTS[height[i]].color : TERRAIN[terrain[i]].color;
+  const washOf = i => heightMode ? TERRAIN[terrain[i]].color : HEIGHTS[height[i]].color;
+  const showObjects = !heightMode || ov > 0.01;   // zero still isolates height
+
+  for (let i = 0; i < list.length; i++) {
+    const { q, r } = list[i];
+    const s = screenOf(q, r);
+    if (s.x < -40 || s.x > cv.width + 40 || s.y < -40 || s.y > cv.height + 40) continue;
+    hexPath(s.x, s.y, R);
+    ctx.fillStyle = baseOf(i);
+    ctx.fill();
+    if (ov > 0.01) {
+      ctx.globalAlpha = ov;
+      ctx.fillStyle = washOf(i);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = heightMode ? 'rgba(0,0,0,.35)' : 'rgba(0,0,0,.28)';
+    ctx.lineWidth = 1; ctx.stroke();
+  }
+  // Obstacle tiles are structural, so they draw in every mode: a dark cap with
+  // a lighter inset to read as a raised block from above.
+  for (let i = 0; i < list.length; i++) {
+    if (!block[i]) continue;
+    const { q, r } = list[i];
+    const s = screenOf(q, r);
+    if (s.x < -40 || s.x > cv.width + 40 || s.y < -40 || s.y > cv.height + 40) continue;
+    hexPath(s.x, s.y, R);
+    ctx.fillStyle = '#20242d'; ctx.fill();
+    ctx.strokeStyle = '#0a0c11'; ctx.lineWidth = 1.5; ctx.stroke();
+    hexPath(s.x, s.y - R * 0.17, R * 0.74);
+    ctx.fillStyle = '#5c6575'; ctx.fill();
+    ctx.strokeStyle = '#767f8f'; ctx.lineWidth = 1; ctx.stroke();
+  }
+
+  if (showObjects) {
+    ctx.globalAlpha = mode === 'objects' ? 1 : Math.max(0.45, Math.min(1, 0.45 + ov * 1.4));
+    for (const o of objects) drawObject(o);
+    ctx.globalAlpha = 1;
+  }
+
+  if (hoverIdx >= 0 && hoverIdx < list.length && (mode !== 'objects' || obstacleMode())) {
+    const { q, r } = list[hoverIdx];
+    const s = screenOf(q, r);
+    hexPath(s.x, s.y, R);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+    if (tool === 'brush' && brushSize > 1) {
+      for (const i of ring(q, r, brushSize - 1)) {
+        const t = list[i], ss = screenOf(t.q, t.r);
+        hexPath(ss.x, ss.y, R);
+        ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 1.2; ctx.stroke();
+      }
+    }
+  }
+  if (lineStart) {
+    const s = screenOf(lineStart.q, lineStart.r);
+    hexPath(s.x, s.y, R);
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2.4; ctx.stroke();
+  }
+}
+function loop() { if (dirty) { draw(); dirty = false; } requestAnimationFrame(loop); }
+
+/* ---------- interaction ---------- */
+function resize() {
+  cv.width = $('main').clientWidth; cv.height = $('main').clientHeight; dirty = true;
+}
+addEventListener('resize', resize);
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId);
+  const rect = cv.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  if (e.button === 2 || e.shiftKey) {
+    if (mode === 'objects' && obstacleMode() && e.button === 2) {
+      snapshot(); painting = true; eraseStroke = true;   // right-drag erases obstacles
+      const w = screenToWorld(px, py);
+      paintAt(tileAtWorld(w.x, w.z), false);
+      return;
+    }
+    if (mode === 'objects' && e.button === 2) {        // right-click deletes an object
+      const w = screenToWorld(px, py);
+      let best = -1, bd = 0.6;
+      objects.forEach((o, i) => { const d = Math.hypot(o.x - w.x, o.z - w.z); if (d < bd) { bd = d; best = i; } });
+      if (best >= 0) { snapshot(); objects.splice(best, 1); dirty = true; updateCounts(); }
+      return;
+    }
+    panning = true; panFrom = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y };
+    return;
+  }
+  if (mode === 'objects' && !obstacleMode()) {
+    const w = screenToWorld(px, py);
+    if (tileAtWorld(w.x, w.z) === undefined) return;   // stay inside the map
+    snapshot();
+    objects.push({ type: OBJECTS[selObject].id, x: +w.x.toFixed(3), z: +w.z.toFixed(3) });
+    dirty = true; updateCounts(); return;
+  }
+  snapshot(); painting = true;
+  const w = screenToWorld(px, py);
+  paintAt(tileAtWorld(w.x, w.z), false);
+});
+cv.addEventListener('pointermove', e => {
+  const rect = cv.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  if (panning && panFrom) {
+    cam.x = panFrom.cx + (e.clientX - panFrom.x);
+    cam.y = panFrom.cy + (e.clientY - panFrom.y);
+    dirty = true; return;
+  }
+  const w = screenToWorld(px, py);
+  const i = tileAtWorld(w.x, w.z);
+  const ni = i === undefined ? -1 : i;
+  if (ni !== hoverIdx) { hoverIdx = ni; dirty = true; }
+  updateHover(w);
+  if (painting) paintAt(i, true);
+});
+addEventListener('pointerup', () => { painting = false; eraseStroke = false; panning = false; panFrom = null; updateCounts(); });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+  cam.zoom = Math.max(5, Math.min(60, cam.zoom * f));
+  dirty = true;
+}, { passive: false });
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'TEXTAREA') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  const n = parseInt(e.key, 10);
+  if (n >= 1 && n <= 7) {
+    if (mode === 'terrain' && n <= TERRAIN.length) { selTerrain = n - 1; renderSwatches(); }
+    if (mode === 'height') { selHeight = n - 1; renderSwatches(); }
+    if (mode === 'objects' && n <= OBJECTS.length) { selObject = n - 1; renderSwatches(); }
+  }
+  if (e.code === 'Escape') { lineStart = null; dirty = true; }
+});
+
+function updateHover(w) {
+  const i = tileAtWorld(w.x, w.z);
+  if (i === undefined) { $('hover').textContent = 'outside the map'; return; }
+  const { q, r } = list[i];
+  const h = HEIGHTS[height[i]];
+  $('hover').textContent =
+    `q ${q}  r ${r}   ${TERRAIN[terrain[i]].name}   ${h.name} (${h.world.toFixed(2)}u, ${h.note})` +
+    (block[i] ? '   OBSTACLE' : '');
+}
+function updateCounts() {
+  let nb = 0; for (let i = 0; i < block.length; i++) nb += block[i];
+  $('tileCount').textContent = list.length + ' · ' + objects.length + ' obj · ' + nb + ' blocks';
+}
+
+/* ---------- swatches ---------- */
+function swatch(color, name, note, on, onClick) {
+  const b = document.createElement('button');
+  b.className = 'sw'; b.setAttribute('aria-pressed', String(on));
+  b.innerHTML = `<span class="chip" style="background:${color}"></span>` +
+                `<span class="nm">${name}</span><span class="nt">${note || ''}</span>`;
+  b.onclick = onClick;
+  return b;
+}
+function renderSwatches() {
+  const t = $('terrSw'); t.innerHTML = '';
+  TERRAIN.forEach((d, i) => t.appendChild(
+    swatch(d.color, d.name, i + 1, i === selTerrain, () => { selTerrain = i; renderSwatches(); })));
+
+  const h = $('hgtSw'); h.innerHTML = '';
+  // listed highest first, so it reads like a topographic legend
+  [...HEIGHTS].reverse().forEach(d => {
+    const i = d.tier - 1;
+    h.appendChild(swatch(d.color, d.name, d.world.toFixed(2) + 'u · ' + d.note,
+      i === selHeight, () => { selHeight = i; renderSwatches(); }));
+  });
+
+  const o = $('objSw'); o.innerHTML = '';
+  OBJECTS.forEach((d, i) => o.appendChild(
+    swatch(d.color, d.name, d.tile ? 'tile' : i + 1, i === selObject,
+      () => { selObject = i; renderSwatches(); refreshObstacleUI(); dirty = true; })));
+}
+
+/* ---------- mode and tool buttons ---------- */
+function refreshObstacleUI() {
+  const on = obstacleMode();
+  $('blockCtl').style.display = on ? '' : 'none';
+  $('objHint').style.display = on ? 'none' : '';
+  if (mode === 'objects') $('paintTools').style.display = on ? '' : 'none';
+}
+function setMode(m) {
+  mode = m; lineStart = null;
+  for (const [id, v] of [['modeTerrain','terrain'],['modeObjects','objects'],['modeHeight','height']])
+    $(id).setAttribute('aria-pressed', String(mode === v));
+  $('palTerrain').style.display = m === 'terrain' ? '' : 'none';
+  $('palHeight').style.display  = m === 'height'  ? '' : 'none';
+  $('palObjects').style.display = m === 'objects' ? '' : 'none';
+  $('paintTools').style.display = m === 'objects' ? 'none' : '';
+  refreshObstacleUI();
+  dirty = true;
+}
+$('modeTerrain').onclick = () => setMode('terrain');
+$('modeObjects').onclick = () => setMode('objects');
+$('modeHeight').onclick  = () => setMode('height');
+
+function setTool(t) {
+  tool = t; lineStart = null;
+  for (const [id, v] of [['tBrush','brush'],['tLine','line'],['tFill','fill'],['tBorder','border']])
+    $(id).setAttribute('aria-pressed', String(tool === v));
+  dirty = true;
+}
+$('tBrush').onclick  = () => setTool('brush');
+$('tLine').onclick   = () => setTool('line');
+$('tFill').onclick   = () => setTool('fill');
+$('tBorder').onclick = () => setTool('border');
+$('bs').oninput = e => { brushSize = +e.target.value; $('bsVal').textContent = brushSize; dirty = true; };
+$('ov').oninput = e => { overlayAlpha = +e.target.value / 100; $('ovVal').textContent = e.target.value + '%'; dirty = true; };
+$('rad').oninput = e => {
+  snapshot(); buildMap(+e.target.value, true);
+  $('radVal').textContent = radius; updateCounts(); dirty = true;
+};
+$('bPaint').onclick = () => { blockPaint = true;  $('bPaint').setAttribute('aria-pressed','true');  $('bErase').setAttribute('aria-pressed','false'); };
+$('bErase').onclick = () => { blockPaint = false; $('bPaint').setAttribute('aria-pressed','false'); $('bErase').setAttribute('aria-pressed','true');  };
+$('bUndo').onclick = undo;
+$('bClear').onclick = () => {
+  snapshot(); terrain.fill(DEFAULT_TERRAIN); height.fill(DEFAULT_HEIGHT); block.fill(0);
+  objects = []; updateCounts(); dirty = true;
+};
+$('bFit').onclick = () => {
+  const span = (radius * 2 + 1) * SQ3;
+  cam.zoom = Math.max(5, Math.min(60, Math.min(cv.width, cv.height) / span * 0.92));
+  cam.x = 0; cam.y = 0; dirty = true;
+};
+
+/* ---------- import and export ----------
+   The page cannot start a download, so export shows the JSON with a Copy
+   button. Import accepts a pasted document or a chosen .json file.
+   -------------------------------------------------------------------- */
+function toJSON() {
+  return JSON.stringify({
+    version: 2,
+    radius,
+    terrainKey: TERRAIN.map(t => t.id),
+    heightKey: HEIGHTS.map(h => h.world),
+    // [q, r, terrain, height, block] -- block is 1 for an impassable tile
+    tiles: list.map((t, i) => [t.q, t.r, terrain[i], height[i], block[i]]),
+    objects: objects.map(o => [o.type, o.x, o.z]),
+  });
+}
+function fromJSON(txt) {
+  const d = JSON.parse(txt);
+  if (!d.tiles || !Array.isArray(d.tiles)) throw new Error('no tiles array');
+  snapshot();
+  buildMap(d.radius || 15, false);
+  $('rad').value = radius; $('radVal').textContent = radius;
+  const tk = d.terrainKey || TERRAIN.map(t => t.id);
+  for (const [q, r, ti, hi, bi] of d.tiles) {
+    const i = index.get(key(q, r));
+    if (i === undefined) continue;
+    const id = tk[ti];
+    const li = TERRAIN.findIndex(t => t.id === id);
+    terrain[i] = li < 0 ? DEFAULT_TERRAIN : li;
+    height[i] = Math.max(0, Math.min(6, hi | 0));
+    block[i] = bi ? 1 : 0;
+  }
+  const raw = (d.objects || []).map(o =>
+    Array.isArray(o) ? { type: o[0], x: o[1], z: o[2] } : o);
+  // Version 1 maps stored obstacles as freehand objects. Snap each one onto its
+  // tile so older maps keep their walls instead of losing them.
+  objects = [];
+  let migrated = 0;
+  for (const o of raw) {
+    if (o.type === 'block') {
+      const i = tileAtWorld(o.x, o.z);
+      if (i !== undefined) { if (!block[i]) migrated++; block[i] = 1; }
+    } else objects.push(o);
+  }
+  if (migrated) console.log('migrated ' + migrated + ' obstacle objects onto tiles');
+  updateCounts(); dirty = true;
+}
+function openIO(kind) {
+  $('io').classList.add('on');
+  const isExport = kind === 'export';
+  $('ioTitle').textContent = isExport ? 'Export' : 'Import';
+  $('ioSub').textContent = isExport
+    ? 'Copy this, then paste it into the game’s map loader — or save it yourself as a .json file.'
+    : 'Paste a map document, or choose a .json file.';
+  $('ioText').value = isExport ? toJSON() : '';
+  $('ioCopy').style.display = isExport ? '' : 'none';
+  $('ioLoad').style.display = isExport ? 'none' : '';
+  $('ioFile').style.display = isExport ? 'none' : '';
+  $('iomsg').textContent = '';
+  if (isExport) $('ioText').select();
+}
+$('bExport').onclick = () => openIO('export');
+$('bImport').onclick = () => openIO('import');
+$('ioClose').onclick = () => $('io').classList.remove('on');
+$('ioCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('ioText').value); $('iomsg').textContent = 'copied'; }
+  catch { $('iomsg').textContent = 'copy blocked — select the text and copy manually'; }
+};
+$('ioLoad').onclick = () => {
+  try { fromJSON($('ioText').value); $('iomsg').textContent = 'loaded'; $('io').classList.remove('on'); }
+  catch (err) { $('iomsg').textContent = 'could not read that: ' + err.message; }
+};
+$('ioFile').onchange = e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    try { fromJSON(String(fr.result)); $('iomsg').textContent = 'loaded ' + f.name; $('io').classList.remove('on'); }
+    catch (err) { $('iomsg').textContent = 'could not read that file: ' + err.message; }
+  };
+  fr.readAsText(f);
+};
+
+/* ---------- autosave, best effort ---------- */
+function save() { try { localStorage.setItem('hexmap.autosave', toJSON()); } catch {} }
+setInterval(save, 8000);
+addEventListener('beforeunload', save);
+
+/* ---------- start ---------- */
+buildMap(15, false);
+renderSwatches(); setMode('terrain'); setTool('brush'); resize(); updateCounts();
+try {
+  const saved = localStorage.getItem('hexmap.autosave');
+  if (saved) fromJSON(saved);
+} catch {}
+$('bFit').click();
+loop();
+</script>
+</body>
+</html>
