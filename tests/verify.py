@@ -1,4 +1,4 @@
-"""Headless checks for the WarLord arena (v6). Playwright + Chrome; Three.js is routed from a local npm copy.
+"""Headless checks for the WarLord arena (v7). Playwright + Chrome; Three.js is routed from a local npm copy.
 Usage: python3 -I tests/verify.py <repo dir> <three package dir (the npm package root)>
 """
 import sys, json, threading, http.server, functools
@@ -35,6 +35,7 @@ with sync_playwright() as p:
     info = pg.evaluate('() => ({ trees: __arena.TREES.length, colliders: __arena.COLLIDERS.length, map: __arena.state.MAP.name })')
     check('loads with no errors', not errs, '; '.join(errs[:3]))
     check('test map has trees and colliders', info['trees'] > 50 and info['colliders'] > 60, json.dumps(info))
+    pg.evaluate("() => __arena.setMode('duel')")      # one enemy for the feel checks; the director gets its own below
 
     # Flat west half really is flat grass.
     r = pg.evaluate('() => { const A = __arena; let m = 0; for (let x = -38; x <= -2; x += 2) for (let z = -20; z <= 38; z += 2) m = Math.max(m, Math.abs(A.heightAt(x, z))); return m; }')
@@ -159,6 +160,68 @@ with sync_playwright() as p:
       setTimeout(() => res({ drop: +A.P.char.hipDrop.toFixed(3), slope: +(A.ground(x, z).slope * 180 / Math.PI).toFixed(1) }), 800); })""")
     check('hip drops on a slope', r['drop'] < -0.03, json.dumps(r))
 
+    # ---------- v7: roll, dash, many enemies and the director ----------
+    pg.evaluate(SETUP, 12)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena, x0 = A.P.pos.x, z0 = A.P.pos.z, st0 = A.P.stamina; A.trigger('roll');
+      setTimeout(() => { const inv = A.invulnerable(), hp0 = A.P.hp, hurt = A.hurtPlayer(20, A.E.pos, 5);
+        setTimeout(() => res({ inv, hurt, lost: hp0 - A.P.hp, moved: +Math.hypot(A.P.pos.x - x0, A.P.pos.z - z0).toFixed(2), cost: +(st0 - A.P.stamina).toFixed(2) }), 1100); }, 150); })""")
+    check('roll has i-frames (a hit mid-roll does nothing)', r['inv'] and not r['hurt'] and r['lost'] == 0, json.dumps(r))
+    check('roll travels by its root motion (3-5 m)', 3 < r['moved'] < 5.2, json.dumps(r))
+    pg.evaluate(SETUP, 12)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena; A.trigger('roll');
+      setTimeout(() => { const hp0 = A.P.hp; A.hurtPlayer(20, A.E.pos, 5); res({ lost: hp0 - A.P.hp }); }, 800); })""")
+    check('roll is vulnerable after its window', r['lost'] > 0, json.dumps(r))
+
+    pg.evaluate(SETUP, 3.2)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena, hp0 = A.E.hp, z0 = A.P.pos.z; A.trigger('dash');
+      setTimeout(() => res({ dmg: hp0 - A.E.hp, moved: +(A.P.pos.z - z0).toFixed(2), clip: A.CLIPMETA().Sword_Dash.hitTime }), 900); })""")
+    check('sword dash closes the gap and hits for 14', r['dmg'] == 14 and r['moved'] > 1, json.dumps(r))
+
+    # Many enemies: lock picks one, R cycles through all three and back.
+    r = pg.evaluate("""() => { const A = __arena; A.setMode('director'); A.setFreeze(true); A.clearEnemies(); A.jumpTo('Start');
+      const fwd = A.RIG.yaw + Math.PI, mk = (a, d) => { const e = A.spawnEnemy(); e.pos.set(A.P.pos.x + Math.sin(fwd + a) * d, A.P.pos.y, A.P.pos.z + Math.cos(fwd + a) * d); return e.id; };
+      const ids = [mk(0, 6), mk(1.2, 8), mk(-1.2, 8)]; A.setLock(true); const first = A.target.id, seen = [first];
+      for (let i = 0; i < 3; i++) { A.setTarget(A.nextTarget()); seen.push(A.target.id); }
+      return { ids, first, seen }; }""")
+    check('lock-on picks the centred, nearest enemy', r['first'] == r['ids'][0], json.dumps(r))
+    check('switch target visits every enemy and wraps', len(set(r['seen'][:3])) == 3 and r['seen'][3] == r['seen'][0], json.dumps(r))
+    r = pg.evaluate("""() => { const A = __arena, [a, b] = A.ENEMIES; b.pos.copy(a.pos); b.pos.x += 0.05;
+      for (let i = 0; i < 10; i++) A.separate(); return +Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z).toFixed(2); }""")
+    check('enemies push apart instead of stacking', r >= 0.85, f'{r} m')
+
+    # Attack tokens: five enemies around a standing player, never more than two swinging at once.
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena; A.clearEnemies(); A.DIR.mode = 'duel'; A.P.hp = 1e6; A.P.maxHp = 1e6;
+      for (let k = 0; k < 5; k++) { const e = A.spawnEnemy(), a = k / 5 * Math.PI * 2; e.pos.set(A.P.pos.x + Math.sin(a) * 3, A.P.pos.y, A.P.pos.z + Math.cos(a) * 3); e.atkCd = 0; }
+      A.setFreeze(false); let peak = 0, winding = 0;
+      const iv = setInterval(() => { peak = Math.max(peak, A.tokensHeld()); winding = Math.max(winding, A.ENEMIES.filter(e => e.state === 'windup' || e.state === 'strike').length); }, 16);
+      setTimeout(() => { clearInterval(iv); A.setFreeze(true); A.P.maxHp = 100; A.P.hp = 100; A.DIR.mode = 'director'; res({ peak, winding }); }, 6000); })""")
+    check('at most two enemies attack at once', r['winding'] <= 2 and r['peak'] <= 2 and r['winding'] >= 1, json.dumps(r))
+
+    # Director spawns: 15-30 m away, out of view, off the recent trail.
+    r = pg.evaluate("""() => { const A = __arena; A.clearEnemies(); A.jumpTo('Start'); A.updateCamera(1 / 60);
+      A.trail.length = 0; A.trail.push({ x: A.P.pos.x + 20, z: A.P.pos.z, age: 0 });
+      const out = []; for (let i = 0; i < 40; i++) { const s = A.spawnSpot(); if (s) out.push(s); }
+      const d = out.map(s => Math.hypot(s.x - A.P.pos.x, s.z - A.P.pos.z));
+      return { n: out.length, dmin: +Math.min(...d).toFixed(1), dmax: +Math.max(...d).toFixed(1),
+        seen: out.filter(s => A.inView(s.x, s.h, s.z)).length, onTrail: out.filter(s => Math.hypot(s.x - A.P.pos.x - 20, s.z - A.P.pos.z) < 4).length }; }""")
+    check('director spawns land 15-30 m away, hidden, off the trail', r['n'] >= 30 and r['dmin'] >= 15 and r['dmax'] <= 30 and r['seen'] == 0 and r['onTrail'] == 0, json.dumps(r))
+    r = pg.evaluate("""() => { const A = __arena; A.clearEnemies(); A.resetDirector(); const o0 = A.director.overrun;
+      const mob = A.spawnMob(false), o1 = A.director.overrun; A.clearEnemies(); const over = A.spawnMob(true), o2 = A.director.overrun; A.clearEnemies();
+      return { mob, over, o0, o1: +o1.toFixed(2), o2 }; }""")
+    check('a mob is 3-5, an overrun doubles it', 3 <= r['mob'] <= 5 and 6 <= r['over'] <= 10, json.dumps(r))
+    check('overrun pity timer: +5 points per miss, reset on overrun', abs(r['o1'] - r['o0'] - 0.05) < 1e-6 and r['o2'] == r['o0'], json.dumps(r))
+    r = pg.evaluate("""() => { const A = __arena, D = A.director; A.clearEnemies(); A.resetDirector(); const s = [D.state];
+      D.intensity = 80; A.updateDirector(0.016); s.push(D.state); D.t = 0; A.updateDirector(0.016); s.push(D.state);
+      D.intensity = 10; A.updateDirector(0.016); s.push(D.state); const relaxT = D.t; const n0 = A.ENEMIES.length;
+      for (let i = 0; i < 600; i++) A.updateDirector(1 / 60); const n1 = A.ENEMIES.length;
+      D.t = 0; A.updateDirector(0.016); s.push(D.state); A.clearEnemies(); return { s, relaxT: +relaxT.toFixed(1), spawnedInRelax: n1 - n0 }; }""")
+    check('director cycles build, peak, fade, relax, build', r['s'] == ['build', 'peak', 'fade', 'relax', 'build'] and 20 <= r['relaxT'] <= 35, json.dumps(r))
+    check('no spawns while relaxing', r['spawnedInRelax'] == 0, json.dumps(r))
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena; A.resetFight(); A.setFreeze(false);
+      setTimeout(() => res({ alive: A.alive().length, cap: 3 }), 1500); })""")
+    check('director starts the build-up with a spawn', r['alive'] >= 1 and r['alive'] <= 3, json.dumps(r))
+    pg.screenshot(path='/tmp/v7_director.png')
+    pg.evaluate("() => __arena.setMode('duel')")
     pg.evaluate("() => { __arena.setFreeze(false); __arena.resetFight(); }")
     pg.wait_for_timeout(2000)
     check('still error-free after all checks', not errs, '; '.join(errs[:3]))

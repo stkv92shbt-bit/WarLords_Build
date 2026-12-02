@@ -92,7 +92,8 @@
     <div class="row"><span>ground</span><span id="rGround">&mdash;</span></div>
     <div class="row"><span>camera</span><span id="rCam">&mdash;</span></div>
     <div class="row"><span>lock&#8209;on</span><span id="rLock">&mdash;</span></div>
-    <div class="row"><span>enemy state</span><span id="rAi">&mdash;</span></div>
+    <div class="row"><span>enemies</span><span id="rAi">&mdash;</span></div>
+    <div class="row"><span>director</span><span id="rDir">&mdash;</span></div>
     <div class="row"><span>fps</span><span id="rFps">&mdash;</span></div>
   </div>
   <div class="panel" id="bars">
@@ -145,6 +146,7 @@ const TUNE = {
   gravity: 19, jumpApex: 0.9,                                  // metres above take-off
   maxSlopeDeg: 40,                                             // steeper than this is a cliff
   attackRate: 1, rootMotion: 1,                                // clip playback and lunge strength for attacks
+  rollCost: 0.25, rollRate: 1.25, iFrom: 0.04, iTo: 0.42,      // dodge roll: stamina, playback, invulnerable window (s)
 };
 const CAM = {
   fov: 32, pitchDefault: 39, pitchMin: 25, pitchMax: 75,
@@ -152,7 +154,18 @@ const CAM = {
   pixel: true, pixelSize: 3,
 };
 const WORLD = { fadeMin: 0.15, fadeMargin: 0.6, fadeTime: 0.25, showColliders: false, cover: true };
-const SPAWN = { min: 10, max: 16 };                            // interim rule until the director lands
+const SPAWN = { min: 15, max: 30, trail: 10, trailGap: 4, hardCap: 10 };   // metres, seconds of trail, metres from it
+// Enemy stats; sliders change these and every live enemy.
+const FOE = { speed: 3.3, range: 2.4, arcDeg: 110, dmg: 12, kb: 9, reach: 1.1, maxHp: 120, maxAttackers: 2, waitRing: 4.2 };
+// Pacing director (after Booth 2009, Left 4 Dead): intensity drives Build Up, Sustain Peak, Peak Fade and Relax.
+const DIR = {
+  mode: 'director',                                            // 'director' or 'duel' (one enemy, respawns, for testing feel)
+  peakAt: 70, fadeTo: 30, decay: 4, calmRange: 8,              // intensity thresholds and decay per second when no enemy is close
+  peakMin: 3, peakMax: 5, relaxMin: 20, relaxMax: 35,          // seconds
+  tokenEvery: 6, capBase: 3, capMax: 6, capStep: 60,           // one spawn token per 6 s; alive cap +1 a minute up to 6
+  mobMin: 60, mobMax: 120, mobSizeMin: 3, mobSizeMax: 5, mobBehind: 0.75,
+  overrunBase: 0.10, overrunStep: 0.05,
+};
 
 /* ---------- shuffled bag ------------------------------------------------- */
 class Bag {
@@ -627,10 +640,10 @@ function rmAt(clip, t) {
 const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), vy: 0, air: false, facing: 0,
   rooted: 0, guarding: false, wasGuarding: false, guardLock: 0, sprinting: false, sprintBan: 0,
   stamina: 1, exhausted: false, hp: 100, maxHp: 100, flash: 0, dead: 0, char: null, move: null, buffer: null, chain: 0, landFrom: 0 };
-const E = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), vy: 0, air: false, facing: Math.PI,
-  hp: 120, maxHp: 120, flash: 0, dead: 0, state: 'approach', t: 0, atkCd: 0, strafe: 1, hitUsed: false,
-  speed: 3.3, range: 2.4, arcDeg: 110, dmg: 12, kb: 9, reach: 1.1,
-  fleeRolled: false, fleeT: 0, fleeTo: null, lastHit: 99, char: null, atkT: 0, atkRm: 0 };
+// Every enemy lives in ENEMIES, alive or dying; idle characters wait in a pool so spawning never reloads a model.
+const ENEMIES = [], enemyPool = [];
+let enemySeq = 0, lockTarget = null;
+const alive = () => ENEMIES.filter(e => e.dead <= 0);
 
 /* ---------- movement against the heightfield ------------------------------- */
 function blockedAt(a, nx, nz) {
@@ -720,23 +733,33 @@ guardDome.visible = false; scene.add(guardDome);
 /* ---------- damage --------------------------------------------------------- */
 let godMode = false, freezeAI = false;
 const flashEl = $('flash'); let flashTimer = 0;
-function hurtEnemy(dmg, fromPos, kb) {
-  if (E.dead > 0) return;
-  const fleeing = E.state === 'flee' || E.state === 'regroup';
-  E.hp -= fleeing ? dmg * 1.3 : dmg; E.flash = 0.18; E.lastHit = 0;
-  const a = angleTo(fromPos, E.pos);
-  E.vel.x += Math.sin(a) * kb; E.vel.z += Math.cos(a) * kb;
-  if (E.hp <= 0) { E.hp = 0; E.dead = 2.6; E.state = 'dead'; clearTelegraph(); lockOn = false; E.char.play('Death01', { keep: true, fade: 0.1 }); return; }
+function hurtEnemy(e, dmg, fromPos, kb) {
+  if (!e || e.dead > 0) return;
+  const fleeing = e.state === 'flee' || e.state === 'regroup';
+  e.hp -= fleeing ? dmg * 1.3 : dmg; e.flash = 0.18; e.lastHit = 0;
+  const a = angleTo(fromPos, e.pos);
+  e.vel.x += Math.sin(a) * kb; e.vel.z += Math.cos(a) * kb;
+  if (e.hp <= 0) {
+    e.hp = 0; e.dead = 2.6; e.state = 'dead'; clearTelegraph(e); e.token = false;
+    e.char.play('Death01', { keep: true, fade: 0.1 });
+    if (flatDist(e.pos, P.pos) < 6) addIntensity(5);
+    if (lockTarget === e) lockTarget = pickTarget(e);        // lock passes to the next enemy, if any
+    return;
+  }
   if (fleeing) return;
-  if (!E.fleeRolled && E.hp < E.maxHp * 0.10) { E.fleeRolled = true; if (Math.random() < 0.15) { startFlee(); return; } }
-  E.state = 'stagger'; E.t = 0.12 + dmg * 0.008;
-  E.char.play(kb > 8 ? 'Hit_Knockback' : 'Hit_Chest', { rate: kb > 8 ? 1.4 : 1.2, fade: 0.05 });
+  if (!e.fleeRolled && e.hp < e.maxHp * 0.10) { e.fleeRolled = true; if (Math.random() < 0.15) { startFlee(e); return; } }
+  e.state = 'stagger'; e.t = 0.12 + dmg * 0.008; e.token = false;
+  e.char.play(kb > 8 ? 'Hit_Knockback' : 'Hit_Chest', { rate: kb > 8 ? 1.4 : 1.2, fade: 0.05 });
 }
+// Dodge roll: invulnerable from iFrom to iTo seconds into the roll.
+const rolling = () => P.move && P.move.name === 'roll';
+const invulnerable = () => rolling() && P.move.t >= TUNE.iFrom && P.move.t <= TUNE.iTo;
 function hurtPlayer(dmg, fromPos, kb) {
-  if (P.dead > 0 || godMode) return;
+  if (P.dead > 0 || godMode) return false;
+  if (invulnerable()) { P.dodged = (P.dodged || 0) + 1; return false; }
   let d = dmg, k = kb;
   if (P.guarding) { d *= 0.3; k *= 0.25; P.stamina = Math.max(0, P.stamina - 0.22); }
-  P.hp -= d; P.flash = 0.2;
+  P.hp -= d; P.flash = 0.2; addIntensity(d * 1.2);
   flashEl.style.opacity = P.guarding ? '0.3' : '0.75';
   clearTimeout(flashTimer); flashTimer = setTimeout(() => { flashEl.style.opacity = '0'; }, 90);
   const a = angleTo(fromPos, P.pos);
@@ -744,6 +767,7 @@ function hurtPlayer(dmg, fromPos, kb) {
   P.rooted = Math.max(P.rooted, 0.2);
   if (!P.guarding) { P.move = null; P.buffer = null; P.char.play('Hit_Chest', { rate: 1.2, fade: 0.05 }); }   // a hit interrupts your attack
   if (P.hp <= 0) { P.hp = 0; P.dead = 1.6; P.move = null; P.char.play('Death01', { keep: true, fade: 0.1 }); }
+  return true;
 }
 
 /* ---------- player attacks, timed by their animation clips -----------------
@@ -757,45 +781,64 @@ const ACT = {
   heavy: { clip: 'Sword_Attack', rate: 1.1, end: 0.62, cd: 0.95, t: 0, dmg: 22, range: 2.45, arc: 155, kb: 13, reach: 1.1 },
   slam:  { clip: 'Sword_Regular_C', rate: 1.0, end: 0.5, cd: 5.00, t: 0, dmg: 16, radial: 4.4, kb: 15, reach: 1.2 },
   bolt:  { clip: 'Spell_Simple_Shoot', rate: 1.0, hitTime: 0.15, cd: 1.20, t: 0, dmg: 11, speed: 18, life: 1.6, kb: 5.5 },
+  dash:  { clip: 'Sword_Dash', rate: 1.1, end: 0.62, cd: 2.5, t: 0, dmg: 14, range: 2.2, arc: 100, kb: 7, reach: 1.1, cost: 0.15 },
+  roll:  { clip: 'Roll', fixedRate: true, end: 0.72, cd: 0.1, t: 0, noHit: true },
 };
 const pending = [];
 function resolve(name) {
   const a = ACT[name];
+  if (a.noHit) return;
   if (name === 'bolt') { fireBolt(); return; }
   if (a.radial) {
     pulseFx(P.pos, a.radial, 0xffb0e0, 0.5);
-    if (E.dead <= 0 && flatDist(P.pos, E.pos) < a.radial && Math.abs(E.pos.y - P.pos.y) <= a.reach) hurtEnemy(a.dmg, P.pos, a.kb);
+    for (const e of alive()) if (flatDist(P.pos, e.pos) < a.radial && Math.abs(e.pos.y - P.pos.y) <= a.reach) hurtEnemy(e, a.dmg, P.pos, a.kb);
     return;
   }
-  arcFx(P.pos, P.facing, a.range, a.arc, name === 'heavy' ? 0xff9b6a : 0xffe08a, name === 'heavy' ? 0.26 : 0.17);
-  if (E.dead <= 0 && inArc(P.pos, P.facing, E.pos, a.range, a.arc, a.reach)) hurtEnemy(a.dmg, P.pos, a.kb);
+  const big = name === 'heavy' || name === 'dash';
+  arcFx(P.pos, P.facing, a.range, a.arc, big ? 0xff9b6a : 0xffe08a, big ? 0.26 : 0.17);
+  for (const e of alive()) if (inArc(P.pos, P.facing, e.pos, a.range, a.arc, a.reach)) hurtEnemy(e, a.dmg, P.pos, a.kb);
 }
 function canAct() { return P.dead <= 0 && P.rooted <= 0 && !P.guarding && P.guardLock <= 0 && !P.air; }
+const canRoll = () => !P.exhausted && P.stamina >= TUNE.rollCost * 0.5;
+// Camera-relative input direction on the ground, or null when no key is held.
+function inputWish() {
+  const m = INPUT.move(); if (!m.x && !m.y) return null;
+  const fwd = new THREE.Vector3(-Math.sin(RIG.yaw), 0, -Math.cos(RIG.yaw)), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+  return fwd.multiplyScalar(m.y).addScaledVector(right, m.x).normalize();
+}
 function trigger(name) {
   const a = ACT[name]; if (!a) return;
   if (P.move) {                                  // mid-swing: buffer it; light chains once the hit has landed
     if (name === 'light' && P.move.name === 'light' && P.move.hit) startMove('light');
+    else if (name === 'roll' && P.move.hit && !rolling() && canRoll()) startMove('roll');   // roll cancels recovery
     else P.buffer = name;
     return;
   }
-  if (a.t > 0 || !canAct()) return;
+  if (a.t > 0) return;
+  if (!canAct()) { if (P.dead <= 0 && !P.air) { P.buffer = name; P.bufferT = 0.35; } return; }   // pressed during hit-stun: fire when it ends
+  if (name === 'roll' && !canRoll()) return;
+  if (a.cost && P.stamina < a.cost) return;
   startMove(name);
 }
 function startMove(name) {
   const a = ACT[name], clip = a.clips ? a.clips[P.chain % a.clips.length] : a.clip;
   P.chain = name === 'light' ? P.chain + 1 : 0;
-  const meta = CLIPMETA[clip], rate = a.rate * TUNE.attackRate;
+  const meta = CLIPMETA[clip], rate = a.fixedRate ? TUNE.rollRate : a.rate * TUNE.attackRate;
   if (P.sprinting) { P.sprinting = false; P.sprintBan = 0.3; }
+  if (name === 'roll') {                         // roll the way you are pushing; straight ahead if nothing is held
+    const w = inputWish(); if (w) P.facing = Math.atan2(w.x, w.z);
+    P.stamina = Math.max(0, P.stamina - TUNE.rollCost);
+  } else if (a.cost) P.stamina = Math.max(0, P.stamina - a.cost);
   a.t = a.cd; P.buffer = null;
   P.vel.x *= 0.2; P.vel.z *= 0.2;
   P.move = { name, clip, t: 0, rate, hit: false, rmPrev: 0,
-    hitAt: (a.hitTime ?? meta.hitTime) / rate, end: meta.duration * (a.end ?? 1) / rate };
+    hitAt: a.noHit ? 0 : (a.hitTime ?? meta.hitTime) / rate, end: meta.duration * (a.end ?? 1) / rate };
   P.char.play(clip, { rate, fade: 0.06 });
 }
 function updateMove(dt) {
   const m = P.move; if (!m) return;
   m.t += dt;
-  const ct = Math.min(m.t * m.rate, CLIPMETA[m.clip].duration), z = rmAt(m.clip, ct), dz = (z - m.rmPrev) * TUNE.rootMotion;
+  const ct = Math.min(m.t * m.rate, CLIPMETA[m.clip].duration), z = rmAt(m.clip, ct), dz = (z - m.rmPrev) * (m.name === 'roll' ? 1 : TUNE.rootMotion);
   m.rmPrev = z;
   if (dz) tryMove(P, Math.sin(P.facing) * dz, Math.cos(P.facing) * dz);
   if (!m.hit && m.t >= m.hitAt) { m.hit = true; resolve(m.name); }
@@ -803,7 +846,7 @@ function updateMove(dt) {
   if (m.t >= m.end) {
     P.move = null;
     const b = P.buffer; P.buffer = null;
-    if (b && ACT[b].t <= 0 && canAct()) startMove(b);
+    if (b && ACT[b].t <= 0 && canAct() && (b !== 'roll' || canRoll())) startMove(b);
     else { if (m.name === 'light') P.chain = 0; P.char.stop(0.22); }
   }
 }
@@ -814,13 +857,13 @@ function updateMove(dt) {
    ------------------------------------------------------------------------ */
 const ACTIONS = [
   ['up', 'Move forward'], ['down', 'Move back'], ['left', 'Move left'], ['right', 'Move right'],
-  ['jump', 'Jump'], ['sprint', 'Sprint (hold)'], ['lock', 'Lock-on toggle'],
-  ['light', 'Light attack'], ['heavy', 'Heavy attack'], ['slam', 'Slam'], ['bolt', 'Bolt'],
+  ['jump', 'Jump'], ['sprint', 'Sprint (hold)'], ['roll', 'Dodge roll'], ['lock', 'Lock-on toggle'], ['lockNext', 'Switch target'],
+  ['light', 'Light attack'], ['heavy', 'Heavy attack'], ['dash', 'Sword dash'], ['slam', 'Slam'], ['bolt', 'Bolt'],
   ['guard', 'Guard (hold)'], ['camL', 'Orbit left (hold)'], ['camR', 'Orbit right (hold)'],
   ['hud', 'Hide panels'], ['pause', 'Pause'],
 ];
 const DEFAULT_BINDS = { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft',
-  lock: 'Tab', light: 'KeyJ', heavy: 'KeyK', slam: 'KeyI', bolt: 'KeyO', guard: 'KeyL', camL: 'KeyQ', camR: 'KeyE', hud: 'KeyH', pause: 'Escape' };
+  lock: 'Tab', lockNext: 'KeyR', roll: 'KeyU', dash: 'KeyY', light: 'KeyJ', heavy: 'KeyK', slam: 'KeyI', bolt: 'KeyO', guard: 'KeyL', camL: 'KeyQ', camR: 'KeyE', hud: 'KeyH', pause: 'Escape' };
 let binds = { ...DEFAULT_BINDS };
 try { const s = JSON.parse(localStorage.getItem('hexarena.binds') || 'null'); if (s) binds = { ...DEFAULT_BINDS, ...s }; } catch {}
 const saveBinds = () => { try { localStorage.setItem('hexarena.binds', JSON.stringify(binds)); } catch {} };
@@ -844,7 +887,7 @@ const INPUT = {
     return { yaw, pitch, zoom };
   },
 };
-let listening = null, hudVisible = true, lockOn = false, paused = false, stepOnce = false, timeScale = 1;
+let listening = null, hudVisible = true, paused = false, stepOnce = false, timeScale = 1;
 
 addEventListener('keydown', e => {
   const code = normCode(e.code);
@@ -859,8 +902,11 @@ addEventListener('keydown', e => {
   if (paused || e.repeat) return;
   down.add(code);
   if (code === binds.hud) { hudVisible = !hudVisible; $('hud').style.display = hudVisible ? '' : 'none'; }
-  if (code === binds.lock) lockOn = !lockOn && E.dead <= 0;
+  if (code === binds.lock) lockTarget = lockTarget ? null : pickTarget();
+  if (code === binds.lockNext) lockTarget = nextTarget();
   if (code === binds.light) trigger('light');
+  if (code === binds.roll) trigger('roll');
+  if (code === binds.dash) trigger('dash');
   if (code === binds.heavy) trigger('heavy');
   if (code === binds.slam) trigger('slam');
   if (code === binds.bolt) trigger('bolt');
@@ -895,7 +941,7 @@ function placeCamera(dist, out) {
 }
 const probeCam = new THREE.PerspectiveCamera();
 // Lock-on widens the view only as far as needed to keep the target in the middle 80% of the frame.
-function lockFitDistance() {
+function lockFitDistance(E) {
   probeCam.fov = camera.fov; probeCam.aspect = camera.aspect; probeCam.near = 0.1; probeCam.far = 400; probeCam.updateProjectionMatrix();
   const t = new THREE.Vector3(E.pos.x, E.pos.y + CHAR_H * 0.6, E.pos.z);
   for (let d = RIG.dist; d <= CAM.distMax; d += 0.5) {
@@ -913,11 +959,12 @@ function updateCamera(dt) {
   const aim = new THREE.Vector3(P.pos.x, P.pos.y + CHAR_H * 0.65, P.pos.z);
   RIG.follow.copy(smoothDamp(RIG.follow, aim, RIG.vel, CAM.followTime, dt));
   let want = RIG.dist;
-  if (lockOn && E.dead <= 0) {
+  const E = lockTarget;
+  if (E && E.dead <= 0) {
     // Keep the target in the front half of the view; zoom out only as far as needed.
     const toE = angleTo(P.pos, E.pos), camFwd = RIG.yaw + Math.PI, off = wrapPi(toE - camFwd);
     if (Math.abs(off) > 60 * DEG) RIG.yaw += Math.sign(off) * Math.min(Math.abs(off) - 60 * DEG, 3 * dt);
-    want = Math.max(RIG.dist, lockFitDistance());
+    want = Math.max(RIG.dist, lockFitDistance(E));
   }
   RIG.lockDist += (want - (RIG.lockDist || want)) * Math.min(1, dt * 4);   // eases out and back over ~0.5 s
   placeCamera(RIG.lockDist, camera);
@@ -948,25 +995,36 @@ function updateFades(dt) {
   for (const a of touched) a.needsUpdate = true;
 }
 
-/* ---------- enemy: interim spawn rule until the director lands -------------
-   10-16 m away, on walkable ground, out of the camera's view if possible.
+/* ---------- enemies: spawning, the pool and targeting -----------------------
+   Spawns land 15-30 m from the player, on walkable ground clear of trunks,
+   out of the camera's view and off the player's recent trail.
    ------------------------------------------------------------------------ */
 const treeClear = (x, z) => !COLLIDERS.some(c => Math.hypot(c.x - x, c.z - z) < c.r + ACTOR_R + 0.2);
-function inView(x, y, z) { const p = new THREE.Vector3(x, y + 1, z).project(camera); return p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1; }
-function spawnEnemy() {
-  const cand = [];
-  for (let k = 0; k < 48; k++) {
-    const a = Math.random() * Math.PI * 2, d = SPAWN.min + Math.random() * (SPAWN.max - SPAWN.min);
+function inView(x, y, z) { const p = new THREE.Vector3(x, y + 1, z).project(camera); return p.z < 1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05; }
+const trail = [];                                   // where the player has been recently: { x, z, age }
+let trailClock = 0;
+function updateTrail(dt) {
+  for (const t of trail) t.age += dt;
+  while (trail.length && trail[0].age > SPAWN.trail) trail.shift();
+  trailClock += dt;
+  if (trailClock > 0.5) { trailClock = 0; trail.push({ x: P.pos.x, z: P.pos.z, age: 0 }); }
+}
+const offTrail = (x, z) => !trail.some(t => Math.hypot(t.x - x, t.z - z) < SPAWN.trailGap);
+// A spawn spot. dir (radians, world) and spread narrow it to one side; strict demands hidden and off-trail.
+function spawnSpot(dir = null, spread = Math.PI, strict = true) {
+  let fallback = null;
+  for (let k = 0; k < 64; k++) {
+    const a = dir == null ? Math.random() * Math.PI * 2 : dir + (Math.random() * 2 - 1) * spread;
+    const d = SPAWN.min + Math.random() * (SPAWN.max - SPAWN.min);
     const x = P.pos.x + Math.sin(a) * d, z = P.pos.z + Math.cos(a) * d;
     if (!walkableAt(x, z) || !treeClear(x, z)) continue;
-    const h = heightAt(x, z); if (Math.abs(h - P.pos.y) > 2.5) continue;
-    cand.push({ x, z, h, hidden: !inView(x, h, z) });
+    const h = heightAt(x, z); if (Math.abs(h - P.pos.y) > 4) continue;
+    if (alive().some(e => Math.hypot(e.pos.x - x, e.pos.z - z) < 1.2)) continue;
+    const spot = { x, z, h };
+    if (!inView(x, h, z) && offTrail(x, z)) return spot;
+    fallback = fallback || spot;
   }
-  const spot = cand.find(c => c.hidden) || cand[0] || nearestWalkable(P.pos.x, P.pos.z, 3) || { x: P.pos.x, z: P.pos.z, h: P.pos.y };
-  E.pos.set(spot.x, spot.h, spot.z); E.vel.set(0, 0, 0); E.vy = 0; E.air = false;
-  E.hp = E.maxHp; E.state = 'approach'; E.t = 0; E.atkCd = 0.8; E.dead = 0;
-  E.fleeRolled = false; E.fleeTo = null; E.lastHit = 99;
-  E.char.reset(); clearTelegraph();
+  return strict ? null : fallback || nearestWalkable(P.pos.x, P.pos.z, 3);
 }
 function nearestWalkable(x, z, minD) {
   for (let r = minD; r < 30; r += 1) for (let k = 0; k < 16; k++) {
@@ -975,42 +1033,149 @@ function nearestWalkable(x, z, minD) {
   }
   return null;
 }
+function makeEnemy(spot) {
+  const char = enemyPool.pop() || new Character('enemy', 0x3a3d44, false);   // dark, red-edged blade
+  char.root.visible = true; char.shadow.visible = true; char.reset();
+  const e = { id: ++enemySeq, pos: new THREE.Vector3(spot.x, spot.h, spot.z), vel: new THREE.Vector3(), vy: 0, air: false,
+    facing: angleTo(spot, P.pos), hp: FOE.maxHp, maxHp: FOE.maxHp, flash: 0, dead: 0, state: 'approach', t: 0, atkCd: 0.8,
+    strafe: strafeBag.next(), hitUsed: false, speed: FOE.speed, range: FOE.range, arcDeg: FOE.arcDeg, dmg: FOE.dmg, kb: FOE.kb, reach: FOE.reach,
+    fleeRolled: false, fleeT: 0, fleeTo: null, lastHit: 99, char, atkT: 0, atkRm: 0, atkRate: 1, telegraph: null, token: false };
+  ENEMIES.push(e); return e;
+}
+function despawn(e) {
+  clearTelegraph(e); e.token = false;
+  e.char.stop(0); e.char.root.visible = false; e.char.shadow.visible = false; enemyPool.push(e.char);
+  const i = ENEMIES.indexOf(e); if (i >= 0) ENEMIES.splice(i, 1);
+  if (lockTarget === e) lockTarget = null;
+}
+function clearEnemies() { while (ENEMIES.length) despawn(ENEMIES[0]); }
+// Spawn one enemy now. Used by duel mode, the dev menu and tests; the director has its own rules.
+function spawnEnemy() {
+  const spot = spawnSpot(null, Math.PI, false) || { x: P.pos.x, z: P.pos.z + 12, h: P.pos.y };
+  return makeEnemy(spot);
+}
+// Lock-on: nearest enemy, weighted towards the middle of the view, within 25 m.
+const LOCK_RANGE = 25;
+function pickTarget(skip = null) {
+  const camFwd = RIG.yaw + Math.PI; let best = null, bs = Infinity;
+  for (const e of alive()) {
+    if (e === skip) continue;
+    const d = flatDist(P.pos, e.pos); if (d > LOCK_RANGE) continue;
+    const s = d + Math.abs(wrapPi(angleTo(P.pos, e.pos) - camFwd)) * 6;
+    if (s < bs) { bs = s; best = e; }
+  }
+  return best;
+}
+// Switch target: the next enemy clockwise around the player from the current one.
+function nextTarget() {
+  if (!lockTarget) return pickTarget();
+  const base = angleTo(P.pos, lockTarget.pos); let best = null, bo = Infinity;
+  for (const e of alive()) {
+    if (e === lockTarget || flatDist(P.pos, e.pos) > LOCK_RANGE) continue;
+    let o = wrapPi(angleTo(P.pos, e.pos) - base); if (o <= 0) o += Math.PI * 2;
+    if (o < bo) { bo = o; best = e; }
+  }
+  return best || lockTarget;
+}
 
-/* ---------- enemy AI ---------------------------------------------------------- */
-let telegraph = null;
+/* ---------- pacing director ---------------------------------------------------
+   Intensity rises when the player is hurt or kills close by and decays when
+   no enemy is near. Build Up spends spawn tokens up to the alive cap and runs
+   the mob timer; at the peak it sustains, then fades, then relaxes with no
+   spawns. Each mob rolls for an overrun: double size from two directions,
+   with a pity timer that raises the chance after every miss.
+   ------------------------------------------------------------------------ */
+const director = { state: 'build', intensity: 0, t: 0, tokens: 0, tokenT: 0, elapsed: 0, mobT: 0, overrun: 0, mobs: 0, overruns: 0, log: [] };
+const rnd = (a, b) => a + Math.random() * (b - a);
+function resetDirector() {
+  Object.assign(director, { state: 'build', intensity: 0, t: 0, tokens: 1, tokenT: 0, elapsed: 0, mobT: rnd(DIR.mobMin, DIR.mobMax),
+    overrun: DIR.overrunBase, mobs: 0, overruns: 0, log: [] });
+}
+function addIntensity(v) { director.intensity = Math.min(100, director.intensity + v); }
+const aliveCap = () => Math.min(DIR.capMax, DIR.capBase + Math.floor(director.elapsed / DIR.capStep));
+function setDirState(s, t = 0) { director.state = s; director.t = t; director.log.push(`${director.elapsed.toFixed(0)}s ${s}`); if (director.log.length > 8) director.log.shift(); }
+// 75% of mobs come from behind the camera, where the player is not looking.
+function mobDirection() { return Math.random() < DIR.mobBehind ? RIG.yaw : RIG.yaw + Math.PI + (Math.random() * 2 - 1) * Math.PI / 2; }
+function spawnMob(force = null) {
+  const over = force != null ? force : Math.random() < director.overrun;
+  director.overrun = over ? DIR.overrunBase : Math.min(1, director.overrun + DIR.overrunStep);
+  let n = Math.round(rnd(DIR.mobSizeMin, DIR.mobSizeMax)); if (over) n *= 2;
+  const dirs = over ? [mobDirection(), RIG.yaw + Math.PI * (0.6 + Math.random() * 0.8)] : [mobDirection()];
+  let made = 0;
+  for (let i = 0; i < n && ENEMIES.length < SPAWN.hardCap; i++) {
+    const spot = spawnSpot(dirs[i % dirs.length], 0.5) || spawnSpot(null, Math.PI); if (!spot) continue;
+    const e = makeEnemy(spot); e.atkCd = 0.8 + Math.random(); made++;
+  }
+  director.mobs++; if (over) director.overruns++;
+  director.log.push(`${director.elapsed.toFixed(0)}s ${over ? 'OVERRUN' : 'mob'} ×${made}`); if (director.log.length > 8) director.log.shift();
+  return made;
+}
+function updateDirector(dt) {
+  if (DIR.mode === 'duel') { if (!ENEMIES.length) spawnEnemy(); return; }
+  const D = director; D.elapsed += dt; D.t -= dt;
+  const near = alive().some(e => flatDist(e.pos, P.pos) < DIR.calmRange);
+  if (!near) D.intensity = Math.max(0, D.intensity - DIR.decay * dt);
+  const spawning = D.state === 'build' || D.state === 'peak';
+  if (spawning) {
+    D.tokenT += dt;
+    if (D.tokenT >= DIR.tokenEvery) { D.tokenT = 0; D.tokens = Math.min(2, D.tokens + 1); }
+    if (D.tokens >= 1 && alive().length < aliveCap()) { const s = spawnSpot(); if (s) { makeEnemy(s); D.tokens--; } }
+  }
+  if (D.state === 'build') {
+    D.mobT -= dt;
+    if (D.mobT <= 0) { spawnMob(); D.mobT = rnd(DIR.mobMin, DIR.mobMax); }
+    if (D.intensity >= DIR.peakAt) setDirState('peak', rnd(DIR.peakMin, DIR.peakMax));
+  } else if (D.state === 'peak') {
+    if (D.t <= 0) setDirState('fade');
+  } else if (D.state === 'fade') {
+    if (D.intensity <= DIR.fadeTo) setDirState('relax', rnd(DIR.relaxMin, DIR.relaxMax));
+  } else if (D.state === 'relax') {
+    if (D.t <= 0) setDirState('build');
+  }
+}
+
+/* ---------- enemy AI ----------------------------------------------------------
+   Attack tokens: at most FOE.maxAttackers enemies wind up or swing at once;
+   the rest circle on a wider ring until a token frees up.
+   ------------------------------------------------------------------------ */
 // The enemy's swing is timed so its hit frame lands exactly when the telegraph ends.
 const E_ATTACK = 'Sword_Attack', E_WINDUP = 0.5;
-function startTelegraph() {
-  clearTelegraph(); telegraph = arcFx(E.pos, E.facing, E.range, E.arcDeg, 0xff3b30, 999, 0.25);
-  E.atkRate = CLIPMETA[E_ATTACK].hitTime / E_WINDUP; E.atkT = 0; E.atkRm = 0;
-  E.char.play(E_ATTACK, { rate: E.atkRate, stopAt: CLIPMETA[E_ATTACK].hitTime + 0.45, fade: 0.08 });
+const tokensHeld = () => ENEMIES.reduce((n, e) => n + (e.token && e.dead <= 0 ? 1 : 0), 0);
+const mayAttack = e => e.atkCd <= 0 && (e.token || tokensHeld() < FOE.maxAttackers);
+const takeToken = e => (e.token || tokensHeld() < FOE.maxAttackers) ? (e.token = true) : false;
+function startTelegraph(e) {
+  clearTelegraph(e); e.telegraph = arcFx(e.pos, e.facing, e.range, e.arcDeg, 0xff3b30, 999, 0.25); e.telegraph.held = true;
+  e.atkRate = CLIPMETA[E_ATTACK].hitTime / E_WINDUP; e.atkT = 0; e.atkRm = 0;
+  e.char.play(E_ATTACK, { rate: e.atkRate, stopAt: CLIPMETA[E_ATTACK].hitTime + 0.45, fade: 0.08 });
 }
-function enemyRootMotion(dt) {
-  E.atkT += dt;
-  const z = rmAt(E_ATTACK, Math.min(E.atkT * E.atkRate, CLIPMETA[E_ATTACK].hitTime + 0.2)), dz = (z - E.atkRm) * TUNE.rootMotion;
-  E.atkRm = z; if (dz) tryMove(E, Math.sin(E.facing) * dz, Math.cos(E.facing) * dz);
+function enemyRootMotion(e, dt) {
+  e.atkT += dt;
+  const z = rmAt(E_ATTACK, Math.min(e.atkT * e.atkRate, CLIPMETA[E_ATTACK].hitTime + 0.2)), dz = (z - e.atkRm) * TUNE.rootMotion;
+  e.atkRm = z; if (dz) tryMove(e, Math.sin(e.facing) * dz, Math.cos(e.facing) * dz);
 }
-function clearTelegraph() {
-  if (!telegraph) return;
-  const i = fxPool.indexOf(telegraph); if (i >= 0) fxPool.splice(i, 1);
-  scene.remove(telegraph.g); telegraph.mesh.geometry.dispose(); telegraph.mesh.material.dispose(); telegraph = null;
+function clearTelegraph(e) {
+  const tg = e.telegraph; if (!tg) return;
+  const i = fxPool.indexOf(tg); if (i >= 0) fxPool.splice(i, 1);
+  scene.remove(tg.g); tg.mesh.geometry.dispose(); tg.mesh.material.dispose(); e.telegraph = null;
 }
-function startFlee() {
-  clearTelegraph();
+function startFlee(e) {
+  if (!e || e.dead > 0) return;
+  clearTelegraph(e); e.token = false;
   let best = null, bd = -1;
   for (let k = 0; k < 60; k++) {
     const x = -38 + Math.random() * 76, z = -30 + Math.random() * 68;
     if (!walkableAt(x, z) || !treeClear(x, z)) continue;
     const d = Math.hypot(x - P.pos.x, z - P.pos.z); if (d > bd) { bd = d; best = { x, z }; }
   }
-  E.fleeTo = best || { x: E.pos.x, z: E.pos.z }; E.state = 'flee'; E.fleeT = 0; E.fleeRolled = true;
+  e.fleeTo = best || { x: e.pos.x, z: e.pos.z }; e.state = 'flee'; e.fleeT = 0; e.fleeRolled = true;
 }
 const FLEE_REGEN = 2.0, FLEE_RETURN = 0.40;
-function enemyAI(dt) {
+function enemyAI(E, dt) {
   if (E.dead > 0) {
     E.dead -= dt;
-    if (E.dead <= 0) spawnEnemy();
-    E.vel.multiplyScalar(Math.exp(-6 * dt)); physics(E, dt); return;
+    E.vel.multiplyScalar(Math.exp(-6 * dt)); physics(E, dt);
+    if (E.dead <= 0) despawn(E);
+    return;
   }
   if (freezeAI) { E.vel.multiplyScalar(Math.exp(-9 * dt)); physics(E, dt); return; }
   E.t -= dt; E.atkCd = Math.max(0, E.atkCd - dt); E.lastHit += dt;
@@ -1019,50 +1184,51 @@ function enemyAI(dt) {
   const steer = (dir, spd) => { E.vel.x += (dir.x * spd - E.vel.x) * Math.min(1, dt * 9); E.vel.z += (dir.z * spd - E.vel.z) * Math.min(1, dt * 9); };
   const face = (ax = dx, az = dz) => { E.facing += wrapPi(Math.atan2(ax, az) - E.facing) * Math.min(1, dt * 9); };
   const regen = () => { if (E.lastHit > 2) E.hp = Math.min(E.maxHp, E.hp + FLEE_REGEN * dt); };
+  const may = mayAttack(E), ring = may ? E.range + 0.6 : FOE.waitRing;
   switch (E.state) {
     case 'approach':
       face();
-      if (d > E.range - 0.4) steer(toP, E.speed);
-      else if (E.atkCd <= 0) { E.state = 'windup'; E.t = 0.5; startTelegraph(); }
+      if (d > (may ? E.range - 0.4 : FOE.waitRing + 0.4)) steer(toP, E.speed);
+      else if (may && takeToken(E)) { E.state = 'windup'; E.t = E_WINDUP; startTelegraph(E); }
       else { E.state = 'circle'; E.t = 0.7; }
       break;
     case 'circle': {
       face();
       const side = new THREE.Vector3(toP.z * E.strafe, 0, -toP.x * E.strafe);
-      side.addScaledVector(toP, d > E.range + 0.6 ? 0.55 : -0.2).normalize();
-      steer(side, E.speed * 0.8);
-      if (d > 4.5) E.state = 'approach';
-      else if (E.t <= 0 && E.atkCd <= 0) { E.state = 'commit'; E.t = 1.3; }
+      side.addScaledVector(toP, d > ring ? 0.55 : d < ring - 0.8 ? -0.5 : -0.05).normalize();
+      steer(side, E.speed * (may ? 0.8 : 0.6));
+      if (d > ring + 1.5) E.state = 'approach';
+      else if (E.t <= 0 && may && takeToken(E)) { E.state = 'commit'; E.t = 1.3; }
       break; }
     case 'commit':
       face(); steer(toP, E.speed * 1.15);
-      if (d <= E.range - 0.4) { E.state = 'windup'; E.t = 0.5; startTelegraph(); }
-      else if (E.t <= 0) { E.state = 'circle'; E.t = 0.6; E.atkCd = 0.5; }
+      if (d <= E.range - 0.4) { E.state = 'windup'; E.t = E_WINDUP; startTelegraph(E); }
+      else if (E.t <= 0) { E.state = 'circle'; E.t = 0.6; E.atkCd = 0.5; E.token = false; }
       break;
     case 'windup':
-      face(); E.vel.multiplyScalar(Math.exp(-9 * dt)); enemyRootMotion(dt);
+      face(); E.vel.multiplyScalar(Math.exp(-9 * dt)); enemyRootMotion(E, dt);
       if (d > E.range - 0.7) steer(toP, E.speed * 0.55);
-      if (telegraph) {
-        telegraph.g.position.set(E.pos.x, E.pos.y + 0.15, E.pos.z); telegraph.g.rotation.y = E.facing;
-        telegraph.mesh.material.opacity = 0.22 + 0.5 * (1 - Math.max(0, E.t) / 0.5);
+      if (E.telegraph) {
+        E.telegraph.g.position.set(E.pos.x, E.pos.y + 0.15, E.pos.z); E.telegraph.g.rotation.y = E.facing;
+        E.telegraph.mesh.material.opacity = 0.22 + 0.5 * (1 - Math.max(0, E.t) / E_WINDUP);
       }
       if (E.t <= 0) {
-        E.state = 'strike'; E.t = 0.18; E.hitUsed = false; clearTelegraph();
+        E.state = 'strike'; E.t = 0.18; E.hitUsed = false; clearTelegraph(E);
         arcFx(E.pos, E.facing, E.range, E.arcDeg, 0xff5a4a, 0.24, 0.8);
       }
       break;
     case 'strike':
-      enemyRootMotion(dt);
+      enemyRootMotion(E, dt);
       if (!E.hitUsed && !P.air && inArc(E.pos, E.facing, P.pos, E.range + 0.3, E.arcDeg, E.reach)) { hurtPlayer(E.dmg, E.pos, E.kb); E.hitUsed = true; }
       if (E.t <= 0) { E.state = 'recover'; E.t = 0.45; }
       E.vel.multiplyScalar(Math.exp(-3 * dt)); break;
     case 'recover':
       E.vel.multiplyScalar(Math.exp(-6 * dt));
-      if (E.t <= 0) { E.state = 'circle'; E.t = 0.6 + Math.random() * 0.7; E.atkCd = 1.0; E.strafe = strafeBag.next(); }
+      if (E.t <= 0) { E.state = 'circle'; E.t = 0.6 + Math.random() * 0.7; E.atkCd = 1.0 + (ENEMIES.length > 1 ? Math.random() * 1.2 : 0); E.strafe = strafeBag.next(); E.token = false; }
       break;
     case 'stagger':
-      if (telegraph) E.char.stop(0.1);
-      clearTelegraph(); E.vel.multiplyScalar(Math.exp(-4 * dt));
+      if (E.telegraph) E.char.stop(0.1);
+      clearTelegraph(E); E.vel.multiplyScalar(Math.exp(-4 * dt));
       if (E.t <= 0) { E.state = 'approach'; E.atkCd = Math.max(E.atkCd, 0.35); }
       break;
     case 'flee': {
@@ -1078,6 +1244,21 @@ function enemyAI(dt) {
       break;
   }
   physics(E, dt);
+}
+// Bodies push apart: enemies from each other and from the player (the player is never shoved).
+function separate() {
+  const list = alive(), min = ACTOR_R * 2 + 0.2;
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    for (let j = i + 1; j <= list.length; j++) {
+      const b = j < list.length ? list[j] : P;
+      const dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z, d = Math.hypot(dx, dz);
+      if (d >= min || Math.abs(a.pos.y - b.pos.y) > 1.2) continue;
+      const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0, push = min - d;
+      if (b === P) tryMove(a, nx * push, nz * push);
+      else { tryMove(a, nx * push / 2, nz * push / 2); tryMove(b, -nx * push / 2, -nz * push / 2); }
+    }
+  }
 }
 
 /* ---------- framing and the pixel filter -------------------------------------- */
@@ -1096,7 +1277,8 @@ function renderControls() {
   const L = a => `<kbd>${keyLabel(binds[a])}</kbd>`;
   const rows = [[L('up') + L('left') + L('down') + L('right'), 'move'], [L('sprint'), 'sprint (hold)'], [L('jump'), 'jump'],
     [L('camL') + L('camR'), 'orbit (hold)'], ['<kbd>RMB</kbd>', 'drag to orbit / tilt'], ['<kbd>wheel</kbd>', 'zoom'],
-    [L('lock'), 'lock‑on'], [L('light'), 'light'], [L('heavy'), 'heavy'], [L('slam'), 'slam'], [L('bolt'), 'bolt'],
+    [L('roll'), 'dodge roll'], [L('lock'), 'lock‑on'], [L('lockNext'), 'switch target'],
+    [L('light'), 'light'], [L('heavy'), 'heavy'], [L('dash'), 'sword dash'], [L('slam'), 'slam'], [L('bolt'), 'bolt'],
     [L('guard'), 'guard (hold)'], [L('hud'), 'hide panels'], [L('pause'), 'pause / dev']];
   $('keyList').innerHTML = rows.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join('');
 }
@@ -1176,18 +1358,44 @@ function renderTab() {
       ${slider('vertical reach', ACT.light, 'reach', 0.3, 3, 0.1, ' m', v => { ACT.heavy.reach = v; ACT.slam.reach = v + 0.1; })}
       ${slider('attack speed', TUNE, 'attackRate', 0.5, 2, 0.05, '×')}
       ${slider('lunge (root motion)', TUNE, 'rootMotion', 0, 2, 0.05, '×')}
+      <h3>Roll and dash</h3>
+      ${slider('roll stamina', TUNE, 'rollCost', 0, 0.6, 0.01)}
+      ${slider('roll speed', TUNE, 'rollRate', 0.6, 2, 0.05, '×')}
+      ${slider('i-frames end', TUNE, 'iTo', 0.05, 1, 0.01, ' s')}
+      ${slider('dash damage', ACT.dash, 'dmg', 1, 40, 1)}
+      ${slider('dash cooldown', ACT.dash, 'cd', 0, 6, 0.1, ' s')}
       <div class="note">Hits land on each clip's measured hit frame; lunges follow the clip's own root motion.</div>
       </div></div>`;
   else if (tab === 'Enemies') body.innerHTML = `
-      <div class="g3">${toggle('Freeze enemy', () => freezeAI, v => freezeAI = v)}${button('Force rout', () => { if (E.dead <= 0) { startFlee(); setPaused(false); } })}${button('Respawn', () => { spawnEnemy(); setPaused(false); })}</div>
+      <div class="g3">${toggle('Duel mode', () => DIR.mode === 'duel', v => { DIR.mode = v ? 'duel' : 'director'; clearEnemies(); resetDirector(); renderTab(); })}
+        ${toggle('Freeze enemies', () => freezeAI, v => freezeAI = v)}
+        ${button('Clear enemies', () => { clearEnemies(); renderTab(); })}</div>
+      <div class="g3">${button('Spawn one', () => { spawnEnemy(); setPaused(false); })}${button('Force mob', () => { spawnMob(false); setPaused(false); })}${button('Force overrun', () => { spawnMob(true); setPaused(false); })}</div>
+      <div class="g2">${button('Force rout (target)', () => { const e = lockTarget || alive()[0]; if (e) { startFlee(e); setPaused(false); } })}${button('Skip to relax', () => { setDirState('relax', rnd(DIR.relaxMin, DIR.relaxMax)); renderTab(); })}</div>
+      <div class="note" id="dirInfo">${directorText(true)}</div>
       <div class="cols"><div>
-      ${slider('enemy speed', E, 'speed', 1, 7, 0.1, ' m/s')}
-      ${slider('enemy reach', E, 'range', 1, 4, 0.1, ' m')}
-      ${slider('enemy damage', E, 'dmg', 0, 40, 1)}
-      </div><div>
+      <h3>Enemies</h3>
+      ${slider('enemy speed', FOE, 'speed', 1, 7, 0.1, ' m/s', applyFoe)}
+      ${slider('enemy reach', FOE, 'range', 1, 4, 0.1, ' m', applyFoe)}
+      ${slider('enemy damage', FOE, 'dmg', 0, 40, 1, '', applyFoe)}
+      ${slider('attackers at once', FOE, 'maxAttackers', 1, 6, 1)}
+      ${slider('waiting ring', FOE, 'waitRing', 2.5, 8, 0.1, ' m')}
+      <h3>Spawning</h3>
       ${slider('spawn distance min', SPAWN, 'min', 4, 30, 1, ' m')}
-      ${slider('spawn distance max', SPAWN, 'max', 6, 40, 1, ' m')}
-      <div class="note">Interim rule: spawns out of view where possible. The pacing director replaces this after the many-enemy refactor.</div>
+      ${slider('spawn distance max', SPAWN, 'max', 6, 45, 1, ' m')}
+      ${slider('trail memory', SPAWN, 'trail', 0, 30, 1, ' s')}
+      </div><div>
+      <h3>Director</h3>
+      ${slider('token every', DIR, 'tokenEvery', 1, 20, 0.5, ' s')}
+      ${slider('alive cap at start', DIR, 'capBase', 1, 8, 1)}
+      ${slider('alive cap ceiling', DIR, 'capMax', 1, 10, 1)}
+      ${slider('peak intensity', DIR, 'peakAt', 20, 100, 1)}
+      ${slider('relax min', DIR, 'relaxMin', 0, 60, 1, ' s')}
+      ${slider('relax max', DIR, 'relaxMax', 0, 90, 1, ' s')}
+      ${slider('mob every min', DIR, 'mobMin', 10, 180, 5, ' s')}
+      ${slider('mob every max', DIR, 'mobMax', 10, 240, 5, ' s')}
+      ${slider('overrun base chance', DIR, 'overrunBase', 0, 1, 0.01)}
+      ${slider('overrun step per miss', DIR, 'overrunStep', 0, 0.3, 0.01)}
       </div></div>`;
   else if (tab === 'World') body.innerHTML = `
       <h3>Jump to</h3>
@@ -1219,6 +1427,13 @@ function renderTab() {
   if (f) f.onchange = e => { const file = e.target.files?.[0]; if (!file) return; const fr = new FileReader(); fr.onload = () => tryLoad(String(fr.result)); fr.readAsText(file); };
 }
 const bindRow = ([a, label]) => `<div class="bind"><span>${label}</span><button data-bind="${a}" class="${listening === a ? 'listen' : ''}">${listening === a ? 'press a key' : keyLabel(binds[a])}</button></div>`;
+const applyFoe = () => { for (const e of ENEMIES) Object.assign(e, { speed: FOE.speed, range: FOE.range, dmg: FOE.dmg }); };
+function directorText(long = false) {
+  const D = director, al = alive().length;
+  if (DIR.mode === 'duel') return `duel · ${al} enemy`;
+  const head = `${D.state} · intensity ${D.intensity.toFixed(0)} · ${al}/${aliveCap()} alive · mob in ${Math.max(0, D.mobT).toFixed(0)}s`;
+  return long ? `${head} · overrun ${(D.overrun * 100).toFixed(0)}% · ${D.mobs} mobs, ${D.overruns} overruns<br>${D.log.join(' → ')}` : head;
+}
 function tryLoad(text) {
   try { loadMap(JSON.parse(text)).then(m => { $('mapMsg').textContent = m; }).catch(err => { $('mapMsg').textContent = 'could not load: ' + err.message; }); }
   catch (err) { $('mapMsg').textContent = 'could not load: ' + err.message; }
@@ -1238,7 +1453,7 @@ function jumpTo(where) {
 function resetFight() {
   const [x, z] = MAP.start;
   P.pos.set(x, heightAt(x, z), z); P.vel.set(0, 0, 0); P.vy = 0; P.air = false;
-  P.hp = P.maxHp; P.dead = 0; P.stamina = 1; P.exhausted = false; lockOn = false;
+  P.hp = P.maxHp; P.dead = 0; P.stamina = 1; P.exhausted = false; lockTarget = null; P.dodged = 0;
   P.rooted = 0; P.guardLock = 0; P.sprintBan = 0; P.move = null; P.buffer = null; P.chain = 0; P.flash = 0;
   P.char.reset();
   pending.length = 0;
@@ -1246,7 +1461,8 @@ function resetFight() {
   for (const k in ACT) ACT[k].t = 0;
   RIG.follow.set(x, P.pos.y + 1.2, z); RIG.vel.set(0, 0, 0); RIG.yaw = 0; RIG.pitch = CAM.pitchDefault * DEG; RIG.lockDist = RIG.dist;   // camera south of the player, looking north
   placeCamera(RIG.dist, camera);
-  spawnEnemy();
+  clearEnemies(); resetDirector(); trail.length = 0;
+  if (DIR.mode === 'duel') spawnEnemy();
 }
 
 /* ---------- loop -------------------------------------------------------------------- */
@@ -1259,16 +1475,21 @@ function frame(now) {
   const dt = stepOnce ? 1 / 60 : raw * timeScale;
   stepOnce = false;
 
-  if (E.dead > 0) lockOn = false;
+  if (lockTarget && lockTarget.dead > 0) lockTarget = pickTarget(lockTarget);
   for (const k in ACT) ACT[k].t = Math.max(0, ACT[k].t - dt);
   P.rooted = Math.max(0, P.rooted - dt); P.guardLock = Math.max(0, P.guardLock - dt);
   P.sprintBan = Math.max(0, P.sprintBan - dt);
-  P.flash = Math.max(0, P.flash - dt); E.flash = Math.max(0, E.flash - dt);
+  P.flash = Math.max(0, P.flash - dt);
+  for (const e of ENEMIES) e.flash = Math.max(0, e.flash - dt);
   for (let i = pending.length - 1; i >= 0; i--) { pending[i].at -= dt; if (pending[i].at <= 0) { pending[i].fn(); pending.splice(i, 1); } }
   if (P.dead > 0) { P.dead -= dt; if (P.dead <= 0) resetFight(); }
 
   // Movement is camera-relative: forward is where the camera looks.
   updateMove(dt);
+  if (!P.move && P.buffer) {                          // a press made during hit-stun or guard release
+    P.bufferT = (P.bufferT ?? 0.35) - dt;
+    if (canAct()) { const b = P.buffer; P.buffer = null; trigger(b); } else if (P.bufferT <= 0) P.buffer = null;
+  }
   const m = (P.rooted > 0 || P.dead > 0 || P.move) ? { x: 0, y: 0 } : INPUT.move();
   const fwd = new THREE.Vector3(-Math.sin(RIG.yaw), 0, -Math.cos(RIG.yaw)), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   const wish = fwd.multiplyScalar(m.y).addScaledVector(right, m.x);
@@ -1297,16 +1518,20 @@ function frame(now) {
     P.landFrom = 0;
   } else if (!P.air) P.landFrom = 0;
   const spd = Math.hypot(P.vel.x, P.vel.z);
-  if (lockOn && E.dead <= 0) P.facing += wrapPi(angleTo(P.pos, E.pos) - P.facing) * Math.min(1, dt * 12);
+  if (rolling()) {}                                    // a roll keeps the heading it started with
+  else if (lockTarget) P.facing += wrapPi(angleTo(P.pos, lockTarget.pos) - P.facing) * Math.min(1, dt * 12);
   else if (spd > 0.4) P.facing += wrapPi(Math.atan2(P.vel.x, P.vel.z) - P.facing) * Math.min(1, dt * 15);
 
-  enemyAI(dt);
+  updateTrail(dt);
+  updateDirector(dt);
+  for (let i = ENEMIES.length - 1; i >= 0; i--) enemyAI(ENEMIES[i], dt);
+  separate();
 
   P.char.update(dt, P, P.move ? 0 : spd);
-  E.char.update(dt, E, E.dead > 0 ? 0 : Math.hypot(E.vel.x, E.vel.z));
+  for (const e of ENEMIES) e.char.update(dt, e, e.dead > 0 ? 0 : Math.hypot(e.vel.x, e.vel.z));
 
   for (let i = fxPool.length - 1; i >= 0; i--) {
-    const f = fxPool[i]; if (f === telegraph) continue;
+    const f = fxPool[i]; if (f.held) continue;
     f.life -= dt; const u = Math.max(0, f.life / f.max);
     f.mesh.material.opacity = u * 0.8;
     if (f.kind === 'pulse') { const s = 1 + (1 - u) * f.maxR * 2.5; f.g.scale.set(s, s, s); }
@@ -1318,8 +1543,9 @@ function frame(now) {
     const bp = b.m.position;
     let gone = b.life <= 0 || !inMap(bp.x, bp.z) || heightAt(bp.x, bp.z) > bp.y ||
       COLLIDERS.some(c => Math.hypot(c.x - bp.x, c.z - bp.z) < c.r + 0.1 && bp.y < c.top);
-    if (!gone && E.dead <= 0 && Math.hypot(bp.x - E.pos.x, bp.z - E.pos.z) < 0.55 && bp.y > E.pos.y && bp.y < E.pos.y + CHAR_H) {
-      hurtEnemy(ACT.bolt.dmg, bp, ACT.bolt.kb); gone = true;
+    if (!gone) {
+      const e = alive().find(e => Math.hypot(bp.x - e.pos.x, bp.z - e.pos.z) < 0.55 && bp.y > e.pos.y && bp.y < e.pos.y + CHAR_H);
+      if (e) { hurtEnemy(e, ACT.bolt.dmg, bp, ACT.bolt.kb); gone = true; }
     }
     if (gone) removeBolt(i);
   }
@@ -1335,8 +1561,9 @@ function frame(now) {
     const sd = g.slope / DEG;
     $('rGround').textContent = `${sd.toFixed(0)}° ${sd <= TUNE.maxSlopeDeg ? 'walkable' : 'too steep'} · ${P.pos.y.toFixed(1)} m`;
     $('rCam').textContent = `${(RIG.pitch / DEG).toFixed(0)}° · ${RIG.lockDist.toFixed(1)} m`;
-    $('rLock').textContent = lockOn ? 'on' : 'off';
-    $('rAi').textContent = E.dead > 0 ? 'down' : E.state;
+    $('rLock').textContent = lockTarget ? `#${lockTarget.id} ${flatDist(P.pos, lockTarget.pos).toFixed(1)} m` : 'off';
+    $('rAi').textContent = lockTarget ? lockTarget.state : `${alive().length} alive · ${tokensHeld()} swinging`;
+    $('rDir').textContent = directorText();
     if (fpsAcc > 0) { $('rFps').textContent = (fpsN / fpsAcc).toFixed(0); fpsAcc = 0; fpsN = 0; }
     $('fHp').style.width = (P.hp / P.maxHp * 100) + '%'; $('tHp').textContent = Math.ceil(P.hp);
     $('fSt').style.width = (P.stamina * 100) + '%'; $('fSt').classList.toggle('tired', P.exhausted);
@@ -1350,15 +1577,20 @@ function frame(now) {
 /* ---------- start --------------------------------------------------------------------- */
 layout(); renderControls(); setZoom(CAM.dist);
 for (const [k, id] of [['light', 'nL'], ['heavy', 'nH'], ['slam', 'nI'], ['bolt', 'nO']]) $(id).textContent = `${k} ${ACT[k].dmg} dmg`;
-window.__arena = { P, E, TERRAIN, TREES, COLLIDERS, TUNE, CAM, RIG, WORLD, ACT, pending, bolts, camera, CLIPMETA: () => CLIPMETA,
-  ground, heightAt, walkableAt, physics, resetFight, spawnEnemy, startFlee, trigger, loadMap, testMap, jumpTo, colourTerrain,
-  setFreeze: v => { freezeAI = v; }, setLock: v => { lockOn = v; }, setZoom, layout, updateCamera, updateFades,
-  get state() { return { lockOn, paused, MAP }; } };
+window.__arena = { P, ENEMIES, alive, director, DIR, FOE, SPAWN, TERRAIN, TREES, COLLIDERS, TUNE, CAM, RIG, WORLD, ACT, pending, bolts, camera, CLIPMETA: () => CLIPMETA,
+  ground, heightAt, walkableAt, physics, resetFight, spawnEnemy, startFlee, trigger, spawnMob, spawnSpot, inView, trail,
+  hurtPlayer, setDirState, clearEnemies, resetDirector, updateDirector, pickTarget, nextTarget, tokensHeld, separate, invulnerable,
+  get E() { return ENEMIES[0] || null; },                     // first enemy, for duel tests
+  setMode: m => { DIR.mode = m; resetFight(); },
+  setTarget: e => { lockTarget = e; }, get target() { return lockTarget; }, loadMap, testMap, jumpTo, colourTerrain,
+  setFreeze: v => { freezeAI = v; }, setLock: v => { lockTarget = v ? pickTarget() : null; }, setZoom, layout, updateCamera, updateFades,
+  get state() { return { lockOn: !!lockTarget, paused, MAP }; } };
 try {
   $('loadMsg').textContent = 'Loading characters…';
   await loadCharacters();
   P.char = new Character('hero', 0xc9ced6, true);
-  E.char = new Character('enemy', 0x3a3d44, false);   // enemies carry a dark, red-edged blade
+  for (let i = 0; i < 4; i++) { const c = new Character('enemy', 0x3a3d44, false); c.root.visible = false; c.shadow.visible = false; enemyPool.push(c); }   // pre-warm the pool
+  resetDirector();
   await loadMap(testMap());
   $('loading').style.display = 'none';
 } catch (e) {

@@ -1,6 +1,6 @@
 # WarLord — Build Checklist
 
-*Living document. Updated as work lands. Last updated 2 December 2026, after arena v6.*
+*Living document. Updated as work lands. Last updated 2 December 2026, after arena v7.*
 
 Companion to the v5 Plan (decisions, spawn director, build order), the Design Overview (what is locked) and the Roadmap. This doc holds the running order of work and what state each item is in.
 
@@ -44,7 +44,7 @@ Each item carries a **cost** tag — *small* is under an hour, *medium* is a ses
 
 | Build | Version | Where |
 |---|---|---|
-| Arena | v6 | https://stkv92shbt-bit.github.io/WarLords_Build/ |
+| Arena | v7 | https://stkv92shbt-bit.github.io/WarLords_Build/ |
 | Source | `main` | https://github.com/stkv92shbt-bit/WarLords_Build |
 | Arena v4.1, hex painter | Archived | `archive/` in the repo |
 
@@ -112,8 +112,9 @@ Every release: run `tests/verify.py`, commit, push. GitHub Pages serves `main` w
 - [x] **Procedural sword** on the hand: steel for you, dark red-edged for enemies — *v6, volatile*
 - [x] **Silhouette** through trees, masked so it never paints over your own body — *v6*
 - [x] **Attack speed** and **lunge strength** sliders in the Combat tab — *v6*
-- [ ] **Dodge roll** on its own key, using the Roll clip (5 m of root motion) — *small*
-- [ ] **Sword Dash** as a gap closer — *small*
+- [x] **Dodge roll** on U: rolls the way you push (straight ahead if nothing is held), 5 m of clip root motion, invulnerable from 0.04 to 0.42 s, costs a quarter of stamina, cancels an attack's recovery after its hit lands — *v7, i-frame window volatile*
+- [x] **Sword Dash** on Y: 3.7 m gap closer, hits for 14 at 0.3 s, 2.5 s cooldown — *v7, volatile*
+- [x] **Presses during hit-stun** are held for 0.35 s and fire when it ends, so a roll out of a crowd isn't eaten — *v7*
 - [ ] **Recovery clips** (A Rec, B Rec) when a chain ends, if the snap back to idle feels abrupt — *small*
 - [ ] **Foot IK** — *medium, after the clips settle*
 - [ ] **Clothing and armour**; the free base characters wear bodysuits — *needs assets*
@@ -124,11 +125,13 @@ Every release: run `tests/verify.py`, commit, push. GitHub Pages serves `main` w
 
 Everything after depends on this. The code map's single-actor list is the work list.
 
-- [ ] Actor lists for both sides — *large, critical*
-- [ ] One telegraph per enemy — *medium*
-- [ ] Damage routed by target, not hard-coded to the one enemy — *medium*
-- [ ] Lock-on target selection and switching — *medium*
-- [ ] Actor-to-actor collision — *small*
+- [x] **Enemy list and character pool**: enemies spawn from pre-warmed models and return to the pool 2.6 s after death — *v7, critical*. Allies (a list for your side) wait for the squad phase
+- [x] One telegraph per enemy — *v7*
+- [x] Damage routed by target: swings, slam and bolts hit every enemy in reach — *v7*
+- [x] **Lock-on** picks the nearest enemy weighted towards the centre of the view, within 25 m; **R switches** clockwise and wraps; a kill passes the lock to the next enemy — *v7*
+- [x] Bodies push apart; enemies never shove you — *v7*
+- [x] **Attack tokens**: at most two enemies wind up or swing at once; the rest circle on a 4.2 m ring. Both numbers on sliders — *v7, volatile*
+- [x] **Duel mode** toggle in the Enemies tab: one enemy that respawns, for testing combat feel — *v7*
 
 ---
 
@@ -136,13 +139,13 @@ Everything after depends on this. The code map's single-actor list is the work l
 
 Full rules in the v5 Plan, section six.
 
-- [ ] Intensity: rises with damage taken and nearby kills, decays only when nothing is engaging — *medium*
-- [ ] Four states: Build Up, Sustain Peak, Peak Fade, Relax — *medium, critical*
-- [ ] Spawn tokens and a rising alive cap — *small, volatile*
-- [ ] Mobs every 60&ndash;120 s, 75% from behind the camera — *small, volatile*
-- [ ] Overrun roll with a pity timer — *small, volatile*
-- [ ] Placement: 15&ndash;30 m, hidden from view, not on your recent trail — *medium*
-- [ ] Director readout and sliders in the Enemies tab — *small*
+- [x] Intensity: damage taken &times; 1.2, plus 5 per kill within 6 m; decays 4 a second when no enemy is within 8 m — *v7, volatile*
+- [x] Four states: Build Up, Sustain Peak (3&ndash;5 s from intensity 70), Peak Fade (to 30), Relax (20&ndash;35 s, no spawns) — *v7, critical*
+- [x] Spawn tokens, one per 6 s; alive cap 3, plus one a minute up to 6 — *v7, volatile*
+- [x] Mobs of three to five every 60&ndash;120 s during Build Up, 75% from behind the camera. Mobs may exceed the alive cap; a hard cap of 10 holds — *v7, volatile*
+- [x] Overrun roll: 10% base, plus 5 points per miss, resets when it fires; double size from two directions — *v7, volatile*
+- [x] Placement: 15&ndash;30 m, hidden from view, at least 4 m from anywhere you stood in the last 10 s — *v7*
+- [x] Director readout in the HUD; sliders, force mob, force overrun, skip to relax and a state log in the Enemies tab — *v7*
 
 ---
 
@@ -169,16 +172,18 @@ Full rules in the v5 Plan, section six.
 | Pixel filter on, and at what size? | Open. Toggle and slider. |
 | Does ledge knockback feel good? | Open. Knock the enemy off the 3 m cliff. |
 | Sprint length against an 80 m arena? | Open after the metric re-tune. |
-| Telegraph-and-punish with three to five enemies? | Waits for step three and a half. |
+| Telegraph-and-punish with three to five enemies? | Open. Force a mob in the Enemies tab. |
+| Is two attackers at once the right pressure? | Open. Slider. |
+| Roll i-frame window (0.38 s)? | Open. Slider in Combat. |
 | 360&deg; movement; camera rotation | Closed: both kept. |
 
 ---
 
 ## Known limits
 
-- **Still one enemy.** Many actors is step three and a half.
-- **Interim spawn rule**: 10&ndash;16 m away, out of view where possible. The director replaces it.
-- **The enemy has no pathfinding.** It steers straight and slides along trunks and cliffs.
+- **Enemies have no pathfinding.** They steer straight and slide along trunks and cliffs; a spawn behind the north cliff may stall there.
+- **The HUD can read "6/3 alive"** after a mob: mobs ignore the token cap on purpose.
+- **Hit-stun can still chain** when two enemies land back to back; the buffered roll is the escape. Watch for it in playtests.
 - **Damage, range and arc numbers** are still the hex build's, converted to metres. Timing and lunges now come from the clips.
 - **Placeholder look**: bodysuit base characters and a box-and-cone sword.
 - **Logs have no collider.** You walk through them.
