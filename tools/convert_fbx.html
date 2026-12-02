@@ -1,0 +1,44 @@
+<!DOCTYPE html><html><body>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+const fbx = new FBXLoader(), ex = new GLTFExporter();
+window.convert = async (url) => {
+  const o = await fbx.loadAsync(url);
+  o.scale.setScalar(0.01); o.updateMatrixWorld(true);
+  // Bake transforms into one geometry per material so the GLB is a single clean mesh at metre scale.
+  const byMat = new Map();
+  o.traverse(m => {
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
+    const groups = g.groups.length ? g.groups : [{ start: 0, count: (g.index ? g.index.count : g.attributes.position.count), materialIndex: 0 }];
+    for (const gr of groups) {
+      const mt = mats[gr.materialIndex] || mats[0];
+      // Take only this group's triangles, whether or not the geometry is indexed.
+      const src = g.index ? g.toNonIndexed() : g;
+      const part = new THREE.BufferGeometry();
+      for (const k of ['position', 'normal']) {
+        const at = src.attributes[k]; if (!at) continue;
+        part.setAttribute(k, new THREE.BufferAttribute(at.array.slice(gr.start * 3, (gr.start + gr.count) * 3), 3));
+      }
+      const nonIdx = part;
+      if (!byMat.has(mt.name)) byMat.set(mt.name, { mt, parts: [] });
+      byMat.get(mt.name).parts.push(nonIdx);
+    }
+  });
+  const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
+  const root = new THREE.Group();
+  for (const [name, { mt, parts }] of byMat) {
+    const geo = mergeGeometries(parts); geo.computeVertexNormals();
+    const c = mt.color.clone().convertLinearToSRGB();
+    const mat = new THREE.MeshStandardMaterial({ name, color: c, roughness: 1, metalness: 0, flatShading: true });
+    root.add(new THREE.Mesh(geo, mat));
+  }
+  const buf = await ex.parseAsync(root, { binary: true });
+  const u8 = new Uint8Array(buf); let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(bin);
+};
+window.ready = true;
+</script></body></html>

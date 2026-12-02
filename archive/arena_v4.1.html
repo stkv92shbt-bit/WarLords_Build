@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex Village — Arena v4.1</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0c10;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #cfd6e4; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges;
+    background: #11141b; box-shadow: 0 0 0 1px #262c38, 0 18px 60px rgba(0,0,0,.6); }
+  #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0;
+    box-shadow: inset 0 0 160px 30px rgba(200,40,40,.85); transition: opacity .09s linear; }
+  #hud { position: fixed; inset: 0; pointer-events: none; font-size: 11px; line-height: 1.5; }
+  .panel { position: absolute; pointer-events: auto; background: rgba(10,12,16,.86);
+    border: 1px solid #2a3140; border-radius: 6px; padding: 9px 11px; backdrop-filter: blur(6px); }
+  #keys { top: 12px; left: 12px; width: 212px; }
+  #tune { top: 12px; right: 12px; width: 236px; }
+  #stats { bottom: 12px; left: 12px; width: 212px; }
+  #bars { bottom: 12px; right: 12px; width: 236px; }
+  .panel h2 { margin: 0 0 7px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+    color: #7f8da6; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; gap: 10px; }
+  .row span:first-child { color: #8e9ab0; }
+  .row span:last-child { color: #e8edf6; font-variant-numeric: tabular-nums; }
+  kbd { display: inline-block; min-width: 15px; text-align: center; padding: 1px 4px; margin-right: 3px;
+    background: #1b212c; border: 1px solid #333c4c; border-bottom-width: 2px; border-radius: 3px;
+    font: inherit; font-size: 10px; color: #dfe6f2; }
+  .ctl { margin: 7px 0 0; }
+  .ctl label { display: flex; justify-content: space-between; color: #8e9ab0; margin-bottom: 2px; }
+  .ctl label b { color: #e8edf6; font-weight: 500; }
+  input[type=range] { width: 100%; margin: 0; accent-color: #5b8cff; height: 14px; }
+  .seg { display: flex; gap: 4px; margin-top: 7px; }
+  .seg button { flex: 1; cursor: pointer; background: #1b212c; color: #aab6cb; border: 1px solid #333c4c;
+    border-radius: 4px; padding: 4px 2px; font: inherit; font-size: 10px; }
+  .seg button[aria-pressed=true] { background: #2d4fa0; border-color: #3f68c8; color: #fff; }
+  .cd { margin-top: 5px; }
+  .cd .lbl { display: flex; justify-content: space-between; color: #8e9ab0; }
+  .cd .lbl b { color: #e8edf6; font-weight: 500; }
+  .track { height: 4px; background: #1f2531; border-radius: 2px; overflow: hidden; margin-top: 2px; }
+  .fill { height: 100%; width: 100%; background: #5b8cff; }
+  .fill.ready { background: #3ec98a; }
+  .track.big { height: 7px; }
+  .fill.hp { background: #d8524f; }
+  .fill.st { background: #e0b84a; }
+  .fill.st.tired { background: #7a5a2a; }
+  .hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+    color: #5d6878; font-size: 10px; pointer-events: none; text-align: center; }
+
+  #pause { position: fixed; inset: 0; display: none; place-items: center; z-index: 20;
+    background: rgba(6,8,12,.72); backdrop-filter: blur(3px); }
+  #pause.on { display: grid; }
+  #menu { width: min(660px, 94vw); max-height: 92vh; overflow-y: auto; background: rgba(13,16,22,.97);
+    border: 1px solid #333c4c; border-radius: 9px; padding: 16px 18px; font-size: 11px; }
+  #menu h1 { margin: 0 0 2px; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: #e8edf6; }
+  #menu .sub { color: #6f7b8e; font-size: 10px; margin-bottom: 12px; }
+  #menu h3 { margin: 13px 0 6px; font-size: 9px; letter-spacing: .13em; text-transform: uppercase;
+    color: #7f8da6; font-weight: 600; }
+  #menu button, #menu a.btn { cursor: pointer; background: #1b212c; color: #cfd6e4; border: 1px solid #333c4c;
+    border-radius: 5px; padding: 6px 8px; font: inherit; font-size: 11px; text-align: left;
+    text-decoration: none; display: inline-block; }
+  #menu button:hover, #menu a.btn:hover { background: #242c39; border-color: #445062; }
+  #menu button[aria-pressed=true] { background: #2d4fa0; border-color: #3f68c8; color: #fff; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .g3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+  #menu .wide { width: 100%; text-align: center; font-weight: 600; }
+  .bind { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; color: #8e9ab0; }
+  .bind button { min-width: 74px; text-align: center !important; padding: 3px 6px !important; }
+  .bind button.listen { background: #6b4a12 !important; border-color: #c68a28 !important; color: #fff !important; }
+  #menu textarea { width: 100%; height: 90px; background: #0b0e14; color: #b9c4d6; border: 1px solid #2a3140;
+    border-radius: 5px; padding: 6px; font: inherit; font-size: 10px; margin-top: 5px; }
+  #menu input[type=file] { font: inherit; font-size: 10px; color: #8e9ab0; width: 100%; margin-top: 5px; }
+  .facts { margin-top: 13px; padding-top: 10px; border-top: 1px solid #262d3a; color: #8e9ab0;
+    font-size: 10px; line-height: 1.6; }
+  .facts b { color: #e8edf6; font-weight: 500; }
+  #mapMsg { color: #8e9ab0; font-size: 10px; margin-top: 5px; min-height: 14px; }
+  #err { position: fixed; inset: 0; display: none; place-items: center; padding: 32px; background: #0a0c10;
+    text-align: center; line-height: 1.7; font-size: 13px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="stage"><canvas id="game"></canvas></div>
+<div id="flash"></div>
+
+<div id="hud">
+  <div class="panel" id="keys"><h2>Controls</h2><div id="keyList"></div></div>
+  <div class="panel" id="tune">
+    <h2>Tune &amp; lock</h2>
+    <div class="ctl"><label>camera pitch <b id="vPitch">39&deg;</b></label>
+      <input type="range" id="sPitch" min="20" max="80" step="1" value="39"></div>
+    <div class="ctl"><label>pixels per hex <b id="vPpu">64</b></label>
+      <input type="range" id="sPpu" min="40" max="104" step="4" value="64"></div>
+    <div class="ctl"><label>upscale <b id="vScale">&times;2</b></label>
+      <input type="range" id="sScale" min="1" max="4" step="1" value="2"></div>
+    <div class="seg"><button id="bAdaptive" aria-pressed="true">Fill window</button>
+      <button id="bExact" aria-pressed="false">Exact 960&times;540</button></div>
+  </div>
+  <div class="panel" id="stats">
+    <h2>Readout</h2>
+    <div class="row"><span>map</span><span id="rMap">&mdash;</span></div>
+    <div class="row"><span>character on screen</span><span id="rChar">&mdash;</span></div>
+    <div class="row"><span>sprite cell to draw</span><span id="rCell">&mdash;</span></div>
+    <div class="row"><span>speed</span><span id="rSpd">&mdash;</span></div>
+    <div class="row"><span>ground</span><span id="rTile">&mdash;</span></div>
+    <div class="row"><span>lock&#8209;on</span><span id="rLock">&mdash;</span></div>
+    <div class="row"><span>enemy state</span><span id="rAi">&mdash;</span></div>
+    <div class="row"><span>fps</span><span id="rFps">&mdash;</span></div>
+  </div>
+  <div class="panel" id="bars">
+    <h2>Combat</h2>
+    <div class="cd"><div class="lbl"><span>your health</span><b id="tHp">100</b></div><div class="track big"><div class="fill hp" id="fHp"></div></div></div>
+    <div class="cd"><div class="lbl"><span>enemy health</span><b id="tEhp">120</b></div><div class="track big"><div class="fill hp" id="fEhp"></div></div></div>
+    <div class="cd"><div class="lbl"><span>stamina &middot; sprint &amp; guard</span><b id="tSt">full</b></div><div class="track big"><div class="fill st" id="fSt"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nL">light</span><b id="tL">ready</b></div><div class="track"><div class="fill ready" id="fL"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nH">heavy</span><b id="tH">ready</b></div><div class="track"><div class="fill ready" id="fH"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nI">slam</span><b id="tI">ready</b></div><div class="track"><div class="fill ready" id="fI"></div></div></div>
+    <div class="cd"><div class="lbl"><span id="nO">bolt</span><b id="tO">ready</b></div><div class="track"><div class="fill ready" id="fO"></div></div></div>
+  </div>
+  <div class="hint">Click the view first. Esc pauses &mdash; maps, cheats and key bindings live in the pause menu.</div>
+</div>
+
+<div id="pause"><div id="menu">
+  <h1>Paused</h1>
+  <div class="sub">Esc or P to resume &middot; dev controls</div>
+  <button class="wide" id="mResume">Resume</button>
+  <div class="cols">
+    <div>
+      <h3>Time</h3>
+      <div class="g3"><button id="mT100" aria-pressed="true">1&times;</button>
+        <button id="mT050" aria-pressed="false">0.5&times;</button>
+        <button id="mT025" aria-pressed="false">0.25&times;</button></div>
+      <div class="g2" style="margin-top:5px"><button id="mStep">Step 1 frame</button><button id="mReset">Reset fight</button></div>
+
+      <h3>Cheats &amp; tests</h3>
+      <div class="g2"><button id="mGod" aria-pressed="false">Invincible</button>
+        <button id="mFreeze" aria-pressed="false">Freeze enemy</button>
+        <button id="mRout">Force rout</button>
+        <button id="mCut" aria-pressed="true">Occluder cutout</button>
+        <button id="mSpawns" aria-pressed="false">Painted spawns</button></div>
+
+      <h3>Jump to nearest</h3>
+      <div class="g3"><button data-jump="stone">Stone</button><button data-jump="mud">Mud</button>
+        <button data-jump="water">Water</button><button data-jump="slick">Slick</button>
+        <button data-jump="high">High ground</button><button data-jump="start">Start</button></div>
+
+      <h3>Maps</h3>
+      <div class="g2"><button id="mMapTest">Test map 1</button><button id="mMapArena">Arena</button></div>
+      <input type="file" id="mFile" accept=".json,application/json">
+      <button id="mPasteToggle" style="margin-top:5px;width:100%;text-align:center">Paste map JSON&hellip;</button>
+      <div id="pasteBox" style="display:none">
+        <textarea id="mPaste" spellcheck="false" placeholder="Paste the JSON from the map painter's Export panel"></textarea>
+        <button id="mPasteLoad" style="margin-top:5px;width:100%;text-align:center">Load pasted map</button>
+      </div>
+      <a class="btn" id="mPainter" href="https://claude.ai/artifact/KDp47QQdxdFE2jhWyBHjm9" target="_blank" rel="noopener"
+         style="margin-top:5px;width:100%;text-align:center">Open map painter &#8599;</a>
+      <div id="mapMsg"></div>
+    </div>
+    <div>
+      <h3>Key bindings</h3>
+      <div id="bindList"></div>
+      <button id="mBindReset" style="margin-top:7px;width:100%;text-align:center">Restore defaults</button>
+      <div style="color:#6f7b8e;font-size:10px;margin-top:6px;line-height:1.5">Click a key, then press the new one. Esc cancels. A key already in use swaps places.</div>
+    </div>
+  </div>
+  <div class="facts">locked pitch <b id="mPitch">39&deg;</b> &middot; character <b id="mChar">64px</b> &middot;
+    sprite cell <b id="mCell">72 &times; 88</b> &middot; buffer <b id="mBuf">&mdash;</b></div>
+</div></div>
+
+<div id="err"><div><p><b>The 3D library did not load.</b></p>
+  <p>This page pulls three@0.187.0 from a CDN. Check the connection and reload.</p></div></div>
+
+<script type="module">
+let THREE;
+try { THREE = await import('three'); }
+catch (e) { document.getElementById('err').style.display = 'grid'; throw e; }
+
+/* =========================================================================
+   HEX VILLAGE — ARENA v4.1 (cleanup: ten known bugs fixed, inline tuning named)
+   v4: the arena is built from map data (painter JSON, v1 or v2), occluder
+   punch-out, sprint with shared stamina, guard locks attacks, light retune,
+   enemy flee-and-return, shuffled bags, near spawns, key rebinding.
+
+   Geometry contract at the locked 39 degree pitch:
+     character 1.287 units -> 64px on screen at 64 px/hex
+     a wall of height h hides 1.235 * h units of ground behind it
+   ========================================================================= */
+
+const TEST_MAP_1 = {"version":1,"radius":15,"terrainKey":["grass","mud","water","stone","slick"],"heightKey":[-0.25,0,0.2,0.45,0.7,1,1.4],"tiles":[[-15,0,2,0],[-15,1,0,0],[-15,2,0,1],[-15,3,0,2],[-15,4,0,2],[-15,5,0,2],[-15,6,0,3],[-15,7,0,3],[-15,8,0,3],[-15,9,0,3],[-15,10,0,3],[-15,11,0,4],[-15,12,0,4],[-15,13,0,5],[-15,14,0,5],[-15,15,0,5],[-14,-1,2,0],[-14,0,2,0],[-14,1,0,0],[-14,2,0,0],[-14,3,0,2],[-14,4,0,2],[-14,5,0,2],[-14,6,0,3],[-14,7,0,3],[-14,8,0,3],[-14,9,0,3],[-14,10,0,3],[-14,11,0,4],[-14,12,0,4],[-14,13,0,5],[-14,14,0,5],[-14,15,0,4],[-13,-2,2,0],[-13,-1,2,0],[-13,0,2,0],[-13,1,2,0],[-13,2,2,0],[-13,3,0,0],[-13,4,0,2],[-13,5,0,2],[-13,6,0,2],[-13,7,0,2],[-13,8,0,2],[-13,9,0,2],[-13,10,0,2],[-13,11,0,2],[-13,12,0,4],[-13,13,0,4],[-13,14,0,4],[-13,15,0,4],[-12,-3,2,0],[-12,-2,2,0],[-12,-1,2,0],[-12,0,2,0],[-12,1,2,0],[-12,2,2,0],[-12,3,2,0],[-12,4,1,0],[-12,5,1,1],[-12,6,1,1],[-12,7,1,1],[-12,8,1,1],[-12,9,1,1],[-12,10,0,1],[-12,11,0,2],[-12,12,0,2],[-12,13,0,2],[-12,14,0,3],[-12,15,0,3],[-11,-4,2,0],[-11,-3,2,0],[-11,-2,2,0],[-11,-1,2,0],[-11,0,2,0],[-11,1,2,0],[-11,2,2,0],[-11,3,2,0],[-11,4,2,0],[-11,5,1,1],[-11,6,1,1],[-11,7,1,1],[-11,8,1,1],[-11,9,1,1],[-11,10,1,1],[-11,11,1,1],[-11,12,0,1],[-11,13,0,2],[-11,14,0,2],[-11,15,0,2],[-10,-5,2,2],[-10,-4,2,2],[-10,-3,0,2],[-10,-2,0,2],[-10,-1,0,2],[-10,0,2,2],[-10,1,2,0],[-10,2,2,0],[-10,3,2,0],[-10,4,2,0],[-10,5,2,0],[-10,6,1,0],[-10,7,1,1],[-10,8,1,1],[-10,9,1,1],[-10,10,1,1],[-10,11,1,1],[-10,12,1,0],[-10,13,0,0],[-10,14,0,0],[-10,15,0,0],[-9,-6,0,2],[-9,-5,0,2],[-9,-4,0,2],[-9,-3,0,2],[-9,-2,0,2],[-9,-1,0,2],[-9,0,0,2],[-9,1,2,2],[-9,2,2,0],[-9,3,2,0],[-9,4,2,0],[-9,5,2,0],[-9,6,2,0],[-9,7,2,0],[-9,8,2,0],[-9,9,2,0],[-9,10,2,0],[-9,11,2,0],[-9,12,2,0],[-9,13,2,0],[-9,14,2,0],[-9,15,0,0],[-8,-7,0,2],[-8,-6,0,2],[-8,-5,0,2],[-8,-4,0,2],[-8,-3,0,2],[-8,-2,0,2],[-8,-1,0,2],[-8,0,0,2],[-8,1,0,2],[-8,2,2,2],[-8,3,2,2],[-8,4,2,0],[-8,5,2,0],[-8,6,2,0],[-8,7,2,0],[-8,8,2,0],[-8,9,2,0],[-8,10,2,0],[-8,11,2,0],[-8,12,2,0],[-8,13,2,0],[-8,14,2,0],[-8,15,2,0],[-7,-8,0,2],[-7,-7,0,2],[-7,-6,0,3],[-7,-5,0,3],[-7,-4,0,3],[-7,-3,0,3],[-7,-2,0,2],[-7,-1,0,2],[-7,0,0,2],[-7,1,0,2],[-7,2,0,2],[-7,3,0,2],[-7,4,2,2],[-7,5,2,2],[-7,6,2,2],[-7,7,2,0],[-7,8,2,0],[-7,9,2,0],[-7,10,2,0],[-7,11,2,0],[-7,12,2,0],[-7,13,2,0],[-7,14,2,0],[-7,15,2,0],[-6,-9,0,0],[-6,-8,0,3],[-6,-7,0,3],[-6,-6,0,3],[-6,-5,0,3],[-6,-4,0,3],[-6,-3,0,3],[-6,-2,0,3],[-6,-1,0,2],[-6,0,0,2],[-6,1,0,2],[-6,2,0,2],[-6,3,0,2],[-6,4,0,2],[-6,5,0,2],[-6,6,0,2],[-6,7,0,1],[-6,8,1,0],[-6,9,1,0],[-6,10,1,0],[-6,11,2,0],[-6,12,2,0],[-6,13,2,0],[-6,14,2,0],[-6,15,2,0],[-5,-10,0,0],[-5,-9,0,3],[-5,-8,0,3],[-5,-7,0,3],[-5,-6,0,3],[-5,-5,0,3],[-5,-4,0,3],[-5,-3,0,3],[-5,-2,0,3],[-5,-1,0,3],[-5,0,0,3],[-5,1,0,2],[-5,2,0,2],[-5,3,0,2],[-5,4,0,2],[-5,5,0,2],[-5,6,0,2],[-5,7,0,2],[-5,8,0,2],[-5,9,0,1],[-5,10,1,1],[-5,11,1,0],[-5,12,1,0],[-5,13,1,0],[-5,14,2,0],[-5,15,2,0],[-4,-11,0,4],[-4,-10,0,4],[-4,-9,0,4],[-4,-8,0,4],[-4,-7,0,3],[-4,-6,0,3],[-4,-5,0,3],[-4,-4,0,3],[-4,-3,0,3],[-4,-2,0,3],[-4,-1,0,3],[-4,0,0,3],[-4,1,0,3],[-4,2,0,3],[-4,3,0,2],[-4,4,0,2],[-4,5,0,2],[-4,6,0,2],[-4,7,0,2],[-4,8,0,2],[-4,9,0,2],[-4,10,0,2],[-4,11,0,1],[-4,12,1,1],[-4,13,1,1],[-4,14,1,1],[-4,15,0,1],[-3,-12,0,4],[-3,-11,0,4],[-3,-10,0,4],[-3,-9,0,4],[-3,-8,0,4],[-3,-7,3,4],[-3,-6,0,4],[-3,-5,0,3],[-3,-4,0,3],[-3,-3,3,3],[-3,-2,3,3],[-3,-1,0,3],[-3,0,0,3],[-3,1,0,3],[-3,2,0,3],[-3,3,0,3],[-3,4,0,2],[-3,5,0,2],[-3,6,0,2],[-3,7,0,2],[-3,8,0,2],[-3,9,0,2],[-3,10,0,2],[-3,11,0,2],[-3,12,0,1],[-3,13,0,1],[-3,14,0,1],[-3,15,0,1],[-2,-13,0,4],[-2,-12,0,4],[-2,-11,0,4],[-2,-10,0,4],[-2,-9,0,4],[-2,-8,3,4],[-2,-7,3,4],[-2,-6,3,4],[-2,-5,3,4],[-2,-4,3,3],[-2,-3,3,3],[-2,-2,3,3],[-2,-1,0,3],[-2,0,0,3],[-2,1,0,3],[-2,2,0,3],[-2,3,0,3],[-2,4,0,3],[-2,5,0,3],[-2,6,0,2],[-2,7,0,2],[-2,8,0,2],[-2,9,0,2],[-2,10,0,2],[-2,11,0,2],[-2,12,0,2],[-2,13,0,2],[-2,14,0,2],[-2,15,0,2],[-1,-14,0,4],[-1,-13,0,4],[-1,-12,0,4],[-1,-11,0,4],[-1,-10,0,4],[-1,-9,3,4],[-1,-8,3,4],[-1,-7,3,4],[-1,-6,3,4],[-1,-5,3,4],[-1,-4,3,4],[-1,-3,3,3],[-1,-2,3,3],[-1,-1,0,3],[-1,0,0,3],[-1,1,0,3],[-1,2,0,3],[-1,3,0,3],[-1,4,0,3],[-1,5,0,3],[-1,6,0,0],[-1,7,0,0],[-1,8,0,0],[-1,9,0,0],[-1,10,0,2],[-1,11,0,2],[-1,12,0,2],[-1,13,0,2],[-1,14,0,2],[-1,15,0,2],[0,-15,0,4],[0,-14,0,4],[0,-13,0,4],[0,-12,0,4],[0,-11,0,4],[0,-10,3,4],[0,-9,3,5],[0,-8,3,5],[0,-7,3,4],[0,-6,3,4],[0,-5,3,4],[0,-4,3,4],[0,-3,3,3],[0,-2,3,3],[0,-1,3,3],[0,0,3,3],[0,1,0,3],[0,2,0,3],[0,3,0,3],[0,4,0,1],[0,5,0,0],[0,6,1,0],[0,7,1,0],[0,8,1,0],[0,9,0,0],[0,10,0,0],[0,11,0,2],[0,12,0,2],[0,13,0,2],[0,14,0,2],[0,15,0,2],[1,-15,0,4],[1,-14,0,4],[1,-13,0,4],[1,-12,0,4],[1,-11,3,4],[1,-10,3,5],[1,-9,3,5],[1,-8,3,5],[1,-7,3,4],[1,-6,3,4],[1,-5,3,4],[1,-4,3,4],[1,-3,3,3],[1,-2,3,3],[1,-1,3,3],[1,0,0,3],[1,1,0,3],[1,2,0,3],[1,3,0,1],[1,4,0,0],[1,5,1,0],[1,6,1,0],[1,7,1,0],[1,8,1,0],[1,9,1,0],[1,10,0,0],[1,11,0,2],[1,12,0,2],[1,13,0,2],[1,14,0,2],[2,-15,0,4],[2,-14,0,4],[2,-13,0,4],[2,-12,0,4],[2,-11,3,6],[2,-10,3,6],[2,-9,3,6],[2,-8,3,5],[2,-7,3,4],[2,-6,3,4],[2,-5,3,4],[2,-4,3,4],[2,-3,3,3],[2,-2,3,3],[2,-1,0,3],[2,0,0,3],[2,1,0,3],[2,2,0,2],[2,3,0,0],[2,4,0,0],[2,5,1,0],[2,6,1,0],[2,7,1,0],[2,8,1,0],[2,9,0,0],[2,10,0,2],[2,11,0,2],[2,12,0,2],[2,13,0,2],[3,-15,0,4],[3,-14,0,4],[3,-13,0,4],[3,-12,3,6],[3,-11,3,6],[3,-10,3,6],[3,-9,3,6],[3,-8,3,5],[3,-7,3,4],[3,-6,3,4],[3,-5,3,4],[3,-4,3,3],[3,-3,3,3],[3,-2,3,3],[3,-1,0,3],[3,0,3,3],[3,1,0,2],[3,2,0,1],[3,3,0,0],[3,4,1,0],[3,5,1,0],[3,6,1,0],[3,7,0,0],[3,8,0,2],[3,9,0,2],[3,10,0,2],[3,11,0,2],[3,12,0,2],[4,-15,0,4],[4,-14,0,4],[4,-13,3,6],[4,-12,3,6],[4,-11,3,6],[4,-10,3,6],[4,-9,3,6],[4,-8,3,5],[4,-7,3,4],[4,-6,3,4],[4,-5,3,4],[4,-4,3,3],[4,-3,3,3],[4,-2,0,3],[4,-1,0,3],[4,0,0,3],[4,1,0,2],[4,2,0,1],[4,3,0,1],[4,4,0,0],[4,5,0,0],[4,6,0,2],[4,7,0,2],[4,8,0,1],[4,9,0,1],[4,10,1,1],[4,11,1,1],[5,-15,0,4],[5,-14,0,4],[5,-13,3,6],[5,-12,3,6],[5,-11,3,6],[5,-10,3,6],[5,-9,3,6],[5,-8,3,5],[5,-7,3,4],[5,-6,3,4],[5,-5,3,3],[5,-4,3,3],[5,-3,0,3],[5,-2,0,3],[5,-1,0,3],[5,0,0,2],[5,1,0,1],[5,2,0,2],[5,3,0,2],[5,4,0,2],[5,5,0,2],[5,6,0,1],[5,7,0,1],[5,8,1,1],[5,9,1,1],[5,10,0,1],[6,-15,0,4],[6,-14,0,4],[6,-13,3,6],[6,-12,3,6],[6,-11,3,6],[6,-10,3,6],[6,-9,3,5],[6,-8,3,5],[6,-7,3,4],[6,-6,3,4],[6,-5,3,3],[6,-4,0,3],[6,-3,0,3],[6,-2,0,3],[6,-1,0,2],[6,0,0,2],[6,1,0,2],[6,2,0,2],[6,3,0,2],[6,4,0,1],[6,5,0,1],[6,6,1,1],[6,7,1,1],[6,8,2,0],[6,9,2,0],[7,-15,0,4],[7,-14,0,4],[7,-13,0,6],[7,-12,3,6],[7,-11,3,6],[7,-10,3,5],[7,-9,3,5],[7,-8,3,4],[7,-7,3,3],[7,-6,3,3],[7,-5,0,3],[7,-4,0,3],[7,-3,0,3],[7,-2,0,2],[7,-1,0,2],[7,0,0,2],[7,1,0,2],[7,2,0,1],[7,3,0,1],[7,4,1,1],[7,5,1,1],[7,6,2,0],[7,7,2,0],[7,8,2,0],[8,-15,0,4],[8,-14,0,4],[8,-13,0,3],[8,-12,0,3],[8,-11,3,3],[8,-10,3,3],[8,-9,3,3],[8,-8,3,3],[8,-7,3,3],[8,-6,3,3],[8,-5,0,3],[8,-4,0,3],[8,-3,0,3],[8,-2,0,2],[8,-1,0,2],[8,0,0,2],[8,1,0,1],[8,2,1,1],[8,3,1,1],[8,4,2,0],[8,5,2,0],[8,6,2,0],[8,7,2,0],[9,-15,0,4],[9,-14,0,3],[9,-13,0,3],[9,-12,0,3],[9,-11,0,3],[9,-10,3,3],[9,-9,3,3],[9,-8,3,3],[9,-7,3,3],[9,-6,0,3],[9,-5,0,3],[9,-4,0,3],[9,-3,0,2],[9,-2,0,2],[9,-1,0,1],[9,0,0,1],[9,1,1,1],[9,2,2,0],[9,3,2,0],[9,4,2,0],[9,5,2,0],[9,6,2,0],[10,-15,0,4],[10,-14,0,3],[10,-13,0,3],[10,-12,0,3],[10,-11,0,3],[10,-10,0,3],[10,-9,0,3],[10,-8,0,3],[10,-7,0,3],[10,-6,0,3],[10,-5,0,3],[10,-4,0,2],[10,-3,0,1],[10,-2,0,1],[10,-1,0,1],[10,0,2,0],[10,1,2,0],[10,2,2,0],[10,3,2,0],[10,4,2,0],[10,5,1,0],[11,-15,0,4],[11,-14,0,4],[11,-13,0,3],[11,-12,0,3],[11,-11,0,3],[11,-10,0,3],[11,-9,0,3],[11,-8,0,3],[11,-7,0,3],[11,-6,0,3],[11,-5,0,2],[11,-4,0,1],[11,-3,0,1],[11,-2,0,1],[11,-1,2,0],[11,0,2,0],[11,1,2,0],[11,2,2,0],[11,3,2,0],[11,4,1,0],[12,-15,0,4],[12,-14,0,4],[12,-13,0,3],[12,-12,0,3],[12,-11,0,3],[12,-10,0,3],[12,-9,0,3],[12,-8,0,2],[12,-7,0,2],[12,-6,0,2],[12,-5,0,1],[12,-4,0,1],[12,-3,0,0],[12,-2,2,0],[12,-1,2,0],[12,0,2,0],[12,1,2,0],[12,2,1,0],[12,3,1,2],[13,-15,0,4],[13,-14,0,4],[13,-13,0,4],[13,-12,0,3],[13,-11,0,3],[13,-10,0,3],[13,-9,0,3],[13,-8,0,2],[13,-7,0,2],[13,-6,0,1],[13,-5,0,1],[13,-4,2,0],[13,-3,2,0],[13,-2,2,0],[13,-1,2,0],[13,0,2,0],[13,1,1,0],[13,2,0,2],[14,-15,0,4],[14,-14,0,4],[14,-13,0,4],[14,-12,0,4],[14,-11,0,3],[14,-10,0,3],[14,-9,0,2],[14,-8,0,2],[14,-7,0,1],[14,-6,0,1],[14,-5,2,0],[14,-4,2,0],[14,-3,2,0],[14,-2,2,0],[14,-1,0,0],[14,0,0,2],[14,1,0,2],[15,-15,0,4],[15,-14,0,4],[15,-13,0,4],[15,-12,0,4],[15,-11,0,3],[15,-10,0,3],[15,-9,0,2],[15,-8,0,1],[15,-7,0,1],[15,-6,2,0],[15,-5,2,0],[15,-4,2,0],[15,-3,2,0],[15,-2,0,2],[15,-1,0,2],[15,0,0,2]],"objects":[["spawn",-1.457,-10.035],["spawn",-6.656,-9.726],["spawn",5.177,-10.13],["start",-6.955,11.235],["start",14.403,0.235],["block",-4.305,-7.959],["block",-3.982,-7.779],["block",-3.701,-7.518],["block",-3.407,-7.396],["block",-2.871,-7.37],["block",-2.227,-7.37],["block",-2.527,-7.397],["block",-4.219,-8.349],["block",-4.219,-8.373],["block",-4.043,-8.583],["block",2.583,-7.708],["block",2.583,-7.638],["block",2.226,-7.258],["block",1.879,-6.981],["block",1.551,-6.837],["block",1.272,-6.837],["block",-2.602,-4.086],["block",-2.409,-3.87],["block",-2.169,-3.754],["block",-1.792,-3.682],["block",-1.429,-3.682],["block",-1.01,-3.682],["block",-0.831,-3.682],["block",-0.252,-3.744],["block",0.761,-3.92],["block",1.097,-3.981],["block",2.78,-4.917],["block",-6.322,-3.59],["block",-2.75,0.189],["block",6.288,1.365],["tree",-5.392,0.137],["tree",-4.233,1.053],["tree",-5.059,1.117],["tree",-3.917,2.224],["tree",-3.284,2.207],["tree",-3.255,3.73],["tree",-0.034,3.735],["tree",-1.361,2.494],["tree",-1.366,3.329],["tree",-2.275,4.094],["tree",-1.573,5.445],["tree",0.968,5.451],["tree",2.81,6.195],["tree",-0.888,5.484],["tree",0.54,6.585],["tree",1.376,8.092],["tree",2.379,8.092],["tree",7.194,-6.903],["tree",7.12,-5.392],["tree",7.203,-3.194],["tree",9.092,-3.445],["tree",8.855,-4.11],["tree",9.28,-5.379],["tree",8.248,-5.42],["tree",9.528,-7.424],["tree",7.758,-7.949],["tree",7.889,-8.92],["tree",8.978,-8.486],["tree",8.865,-9.969],["tree",7.72,-10.074],["tree",7.72,-11.018],["tree",6.511,-11.412],["tree",3.903,-12.149],["tree",1.844,-12.195],["tree",3.986,-10.545],["tree",6.357,-12.692],["tree",3.282,-11.542],["tree",5.244,-11.553],["tree",6.71,-9.579],["tree",5.926,-8.76],["bush",9.283,-0.233],["bush",9.277,0.627],["bush",8.679,0.627],["bush",8.673,1.135],["bush",8.611,2.035],["bush",8.611,2.403],["bush",7.646,2.482],["bush",8.926,3.37],["bush",7.725,3.976],["bush",8.029,4.297],["bush",8.427,4.547],["bush",8.213,3.278],["bush",8.213,3.525],["bush",10.75,-4.818],["bush",10.432,-3.717],["bush",9.709,-3.106],["bush",9.694,-2.502],["bush",10.884,-2.29],["bush",10.398,-2.605],["bush",10.462,-3.302]]};
+
+const HEX_R = 1 / Math.sqrt(3), SQ3 = Math.sqrt(3);
+const CHAR_H = 1.287;
+const STEP_MAX = 0.26;       // 0.25 plus float headroom: 0.45 - 0.20 is 0.25000000000000006
+const GRAVITY = 19, JUMP_V = 6.2;
+const BLOCK_RISE = 1.6;      // obstacle top above its tile; clears the 1.01 jump apex
+const ACTOR_R = 0.28, TREE_R = 0.3;
+const DEFAULT_HEIGHTS = [-0.25, 0, 0.2, 0.45, 0.7, 1.0, 1.4];
+
+// Feel numbers that were inline in the frame loop. Rates are per second.
+const TUNE = {
+  walkSpeed: 4.3, accelGround: 16, accelAir: 5,
+  sprintMult: 1.6, guardMoveMult: 0.45, bushMult: 0.88,
+  sprintDrain: 0.22, guardDrain: 0.42, staminaRefill: 0.3,   // ~4.5s of sprint from full
+  windedUntil: 0.2,                                          // stamina fraction that ends winded
+  camDist: 60, camFollow: 7, yawEase: 11,
+};
+
+const cfg = { pitch: 39 * Math.PI / 180, pxPerUnit: 64, scale: 2, adaptive: true };
+
+const TERRAIN = {
+  grass: { name: 'grass', speed: 1.00, grip: 7.0,  color: 0x55713f, drop: 0 },
+  stone: { name: 'stone', speed: 1.06, grip: 9.0,  color: 0x6b6f78, drop: 0 },
+  mud:   { name: 'mud',   speed: 0.52, grip: 13.0, color: 0x4a3b2c, drop: 0.03 },
+  slick: { name: 'slick', speed: 1.00, grip: 1.1,  color: 0x7f97ab, drop: 0 },
+  water: { name: 'water', speed: 0.44, grip: 8.0,  color: 0x2f5a77, drop: 0.08 },
+};
+const TERRAIN_ORDER = ['grass', 'mud', 'water', 'stone', 'slick'];
+
+/* ---------- shuffled bag -------------------------------------------------
+   Draws without replacement and refills when empty, so a one-in-N outcome
+   happens exactly once per N draws instead of clustering like a dice roll.
+   ------------------------------------------------------------------------ */
+class Bag {
+  constructor(items) { this.items = items.slice(); this.pool = []; }
+  next() {
+    if (!this.pool.length) {
+      this.pool = this.items.slice();
+      for (let i = this.pool.length - 1; i > 0; i--) {
+        const j = (Math.random() * (i + 1)) | 0;
+        [this.pool[i], this.pool[j]] = [this.pool[j], this.pool[i]];
+      }
+    }
+    return this.pool.pop();
+  }
+}
+const strafeBag = new Bag([-1, -1, 1, 1]);
+const spawnDirBag = new Bag([0, 1, 2, 3, 4, 5]);
+
+/* ---------- hex maths ---------------------------------------------------- */
+const axialToWorld = (q, r) => ({ x: q + r / 2, z: 1.5 * HEX_R * r });
+function worldToAxial(x, z) {
+  const qf = (SQ3 / 3 * x - z / 3) / HEX_R, rf = (2 / 3 * z) / HEX_R;
+  let rx = Math.round(qf), ry = Math.round(-qf - rf), rz = Math.round(rf);
+  const dx = Math.abs(rx - qf), dy = Math.abs(ry + qf + rf), dz = Math.abs(rz - rf);
+  if (dx > dy && dx > dz) rx = -ry - rz; else if (dy > dz) ry = -rx - rz; else rz = -rx - ry;
+  return { q: rx, r: rz };
+}
+const key = (q, r) => q + ',' + r;
+const hexDist = (q, r) => Math.max(Math.abs(q), Math.abs(r), Math.abs(-q - r));
+
+/* ---------- map state ---------------------------------------------------- */
+const MAP = { name: '', radius: 15, tiles: new Map(), trees: [], bushes: [], starts: [], spawns: [] };
+const tileAt = (x, z) => { const a = worldToAxial(x, z); return MAP.tiles.get(key(a.q, a.r)) || null; };
+
+/* ---------- procedural arena, emitted in the painter's own format -------- */
+function mulberry(seed) {
+  return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+function proceduralArena() {
+  const R = 15, rnd = mulberry(7), tiles = [], objects = [];
+  const near = (w, x, z, r) => Math.hypot(w.x - x, w.z - z) < r;
+  const ti = id => TERRAIN_ORDER.indexOf(id);
+  const segDist = (w, ax, az, bx, bz) => {
+    const vx = bx - ax, vz = bz - az, t = Math.max(0, Math.min(1, ((w.x - ax) * vx + (w.z - az) * vz) / (vx * vx + vz * vz)));
+    return Math.hypot(w.x - (ax + vx * t), w.z - (az + vz * t));
+  };
+  for (let q = -R; q <= R; q++) {
+    for (let r = Math.max(-R, -q - R); r <= Math.min(R, -q + R); r++) {
+      const w = axialToWorld(q, r);
+      let t = ti('grass'), h = 1, b = 0;
+      const hill = Math.hypot(w.x + 7, w.z + 6);                  // stepped hill, north-west
+      if (hill < 1.5) { h = 5; t = ti('stone'); } else if (hill < 2.6) h = 4; else if (hill < 3.6) h = 3; else if (hill < 4.6) h = 2;
+      const plat = Math.hypot(w.x - 6, w.z + 5);                  // stone platform with ramp
+      if (plat < 1.9) { h = 3; t = ti('stone'); } else if (plat < 2.6) { h = 2; t = ti('stone'); }
+      if (near(w, 5, 7, 2.1)) { h = 0; t = ti('mud'); }           // sunken mud pit
+      if (near(w, -6, 5, 2.4)) t = ti('mud');
+      if (near(w, 9, 1, 2.0)) t = ti('slick');
+      if (segDist(w, -12, -1, 1, 12) < 0.8) { h = 0; t = ti('water'); }
+      if (segDist(w, -2, -9, 3, -9) < 0.5) b = 1;                 // two walls you cannot jump
+      if (segDist(w, -3, 2, -3, -1) < 0.5) b = 1;
+      tiles.push([q, r, t, h, b]);
+    }
+  }
+  for (let i = 0; i < 12; i++) objects.push(['tree', 8 + rnd() * 4 - 1, -10 + rnd() * 4]);
+  for (let i = 0; i < 6; i++)  objects.push(['tree', -9 + rnd() * 3, -2 + rnd() * 3]);
+  for (let i = 0; i < 14; i++) { const t = rnd(); objects.push(['bush', -12 + 13 * t + (rnd() < .5 ? -1.1 : 1.1), -1 + 13 * t]); }
+  for (let i = 0; i < 6; i++)  objects.push(['bush', 2 + rnd() * 6, 2 + rnd() * 3]);
+  objects.push(['start', 3, 11]);   // clear of the water channel
+  return { version: 2, name: 'Arena', radius: R, terrainKey: TERRAIN_ORDER, heightKey: DEFAULT_HEIGHTS, tiles, objects };
+}
+
+/* ---------- map parsing: painter v1 and v2 ------------------------------- */
+function parseMap(d, name) {
+  if (!d || !Array.isArray(d.tiles)) throw new Error('no tiles array');
+  const tk = d.terrainKey || TERRAIN_ORDER, hk = d.heightKey || DEFAULT_HEIGHTS;
+  const tiles = new Map();
+  for (const row of d.tiles) {
+    const [q, r, t, h, b] = row;
+    const terr = TERRAIN[tk[t]] || TERRAIN.grass;
+    tiles.set(key(q, r), { q, r, t: terr, h: hk[Math.max(0, Math.min(hk.length - 1, h | 0))] ?? 0, b: b ? 1 : 0, tier: h | 0 });
+  }
+  const out = { name: name || d.name || 'Custom map', radius: d.radius || 15, tiles, trees: [], bushes: [], starts: [], spawns: [] };
+  let migrated = 0;
+  for (const o of d.objects || []) {
+    const [type, x, z] = Array.isArray(o) ? o : [o.type, o.x, o.z];
+    if (type === 'block') {                  // v1 stored obstacles as objects
+      const a = worldToAxial(x, z), t = tiles.get(key(a.q, a.r));
+      if (t && !t.b) { t.b = 1; migrated++; }
+      continue;
+    }
+    const a = worldToAxial(x, z), t = tiles.get(key(a.q, a.r));
+    const y = t ? t.h : 0;
+    if (type === 'tree') out.trees.push({ x, z, y });
+    else if (type === 'bush') out.bushes.push({ x, z, y });
+    else if (type === 'start') out.starts.push({ x, z });
+    else if (type === 'spawn') out.spawns.push({ x, z });
+  }
+  out.migrated = migrated;
+  return out;
+}
+
+/* ---------- renderer ----------------------------------------------------- */
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+renderer.setPixelRatio(1);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1b2029);
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+scene.add(new THREE.HemisphereLight(0xb9ceff, 0x3a3524, 0.72));
+const sun = new THREE.DirectionalLight(0xfff0d0, 1.25);
+scene.add(sun); scene.add(sun.target);
+
+/* ---------- occluder punch-out --------------------------------------------
+   Any fragment that is (a) above the player's feet, (b) between the camera
+   and the player, and (c) inside a screen-space circle around the character
+   is discarded, with a dithered edge so the hole has pixel-art texture rather
+   than a hard rim. Applied to the world only, never to actors.
+   ------------------------------------------------------------------------ */
+const CUT = {
+  uPScreen: { value: new THREE.Vector2() }, uPY: { value: 0 },
+  uPViewZ: { value: 0 }, uCutR: { value: 80 }, uCutOn: { value: 1 },
+};
+function worldMat(params) {
+  const m = new THREE.MeshLambertMaterial(params);
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, CUT);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vCutWY;\nvarying float vCutVZ;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vec4 cutW = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          cutW = instanceMatrix * cutW;
+        #endif
+        cutW = modelMatrix * cutW;
+        vCutWY = cutW.y;
+        vCutVZ = mvPosition.z;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying float vCutWY; varying float vCutVZ;
+        uniform vec2 uPScreen; uniform float uPY; uniform float uPViewZ;
+        uniform float uCutR; uniform float uCutOn;
+        const float BAYER[16] = float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        if (uCutOn > 0.5 && vCutWY > uPY + 0.18 && vCutVZ > uPViewZ + 0.35) {
+          float cutD = length(gl_FragCoord.xy - uPScreen);
+          if (cutD < uCutR) {
+            float cutT = cutD / uCutR;
+            int bi = int(mod(gl_FragCoord.x, 4.0)) + 4 * int(mod(gl_FragCoord.y, 4.0));
+            float threshold = (BAYER[bi] + 0.5) / 16.0;
+            if (cutT < 0.7 || threshold > (cutT - 0.7) / 0.3) discard;
+          }
+        }`);
+  };
+  return m;
+}
+
+const world = new THREE.Group();
+scene.add(world);
+function clearWorld() {
+  for (const c of [...world.children]) {
+    world.remove(c);
+    c.geometry?.dispose();
+    (Array.isArray(c.material) ? c.material : [c.material]).forEach(m => m?.dispose());
+  }
+}
+function jitter(a, b) { const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return (n - Math.floor(n)) * 0.20 - 0.10; }
+function instanced(geo, mat, items, place) {
+  const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, items.length));
+  mesh.count = items.length;
+  const m = new THREE.Matrix4(), c = new THREE.Color();
+  items.forEach((it, i) => { place(it, m, c); mesh.setMatrixAt(i, m); mesh.setColorAt(i, c); });
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  world.add(mesh);
+  return mesh;
+}
+function prism(it, m, top, bottom, scaleXZ = 1) {
+  const w = axialToWorld(it.q, it.r), h = top - bottom;
+  m.makeScale(scaleXZ, h, scaleXZ); m.setPosition(w.x, bottom + h / 2, w.z);
+}
+
+function buildWorld() {
+  clearWorld();
+  const tiles = [...MAP.tiles.values()];
+  const hexGeo = () => new THREE.CylinderGeometry(HEX_R, HEX_R, 1, 6);
+
+  instanced(hexGeo(), worldMat(), tiles, (t, m, c) => {
+    prism(t, m, t.h - t.t.drop, -1.0);
+    c.setHex(t.t.color).multiplyScalar(1 + jitter(t.q, t.r));    // scale, never offsetHSL
+  });
+
+  // Skirt beyond the edge, stepped down from whatever height the edge sits at,
+  // so the camera never sees empty background.
+  const R = MAP.radius, skirt = [];
+  for (let q = -R - 5; q <= R + 5; q++)
+    for (let r = Math.max(-R - 5, -q - R - 5); r <= Math.min(R + 5, -q + R + 5); r++) {
+      const d = hexDist(q, r);
+      if (d <= R) continue;
+      const s = R / d, eq = Math.round(q * s), er = Math.round(r * s);
+      const edge = MAP.tiles.get(key(eq, er)) || MAP.tiles.get(key(Math.trunc(q * s), Math.trunc(r * s)));
+      skirt.push({ q, r, ring: d - R, base: edge ? edge.h : 0 });
+    }
+  const RIM = [0.6, 0.05, -0.2, -0.45, -0.7], RIMC = [0x6a7382, 0x4e5564, 0x424856, 0x383d49, 0x2f3540];
+  instanced(hexGeo(), worldMat(), skirt, (s, m, c) => {
+    prism(s, m, s.base + (RIM[s.ring - 1] ?? -0.9), -1.4);
+    c.setHex(RIMC[s.ring - 1] ?? 0x282d36);
+  });
+
+  const blocks = tiles.filter(t => t.b);
+  instanced(hexGeo(), worldMat(), blocks, (t, m, c) => {
+    prism(t, m, t.h + BLOCK_RISE, t.h - 0.2, 0.97);
+    c.setHex(0x5a6170).multiplyScalar(1 + jitter(t.r, t.q));
+  });
+
+  instanced(new THREE.CylinderGeometry(0.07, 0.1, 1, 5), worldMat(), MAP.trees, (t, m, c) => {
+    m.makeScale(1, 0.45, 1); m.setPosition(t.x, t.y + 0.22, t.z); c.setHex(0x5b4330);
+  });
+  instanced(new THREE.ConeGeometry(0.44, 1, 6), worldMat(), MAP.trees, (t, m, c) => {
+    const s = 1 + jitter(t.x, t.z) * 1.5;
+    m.makeScale(s, 1.35 * s, s); m.setPosition(t.x, t.y + 0.4 + 0.67 * s, t.z);
+    c.setHex(0x2f6b3b).multiplyScalar(1 + jitter(t.z, t.x));
+  });
+  instanced(new THREE.SphereGeometry(0.34, 8, 6), worldMat(), MAP.bushes, (b, m, c) => {
+    const s = 1 + jitter(b.x, b.z);
+    m.makeScale(s, 0.72 * s, s); m.setPosition(b.x, b.y + 0.2, b.z);
+    c.setHex(0x5e9a48).multiplyScalar(1 + jitter(b.z, b.x));
+  });
+}
+
+/* ---------- actors ------------------------------------------------------- */
+function makeBar(width, color) {
+  const g = new THREE.Group();
+  const bg = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.13),
+    new THREE.MeshBasicMaterial({ color: 0x0d1016, depthTest: false, transparent: true, opacity: 0.85 }));
+  // Both halves must be transparent: three.js draws opaque before transparent
+  // whatever renderOrder says, so an opaque fill was being covered by its backing.
+  const fg = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.09),
+    new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true }));
+  fg.position.z = 0.002; g.add(bg); g.add(fg);
+  bg.renderOrder = 999; fg.renderOrder = 1000;
+  scene.add(g); return { g, fg, width };
+}
+function setBar(bar, frac) {
+  const f = Math.max(0, Math.min(1, frac));
+  bar.fg.scale.x = f || 0.0001; bar.fg.position.x = -(bar.width * (1 - f)) / 2;
+}
+function makeActor(colorHex) {
+  const g = new THREE.Group();
+  const rad = 0.27, len = CHAR_H - rad * 2;
+  const mat = new THREE.MeshLambertMaterial({ color: colorHex });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(rad, len, 6, 10), mat);
+  body.position.y = CHAR_H / 2; g.add(body);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.4, 4), new THREE.MeshLambertMaterial({ color: 0xffd166 }));
+  nose.rotation.x = Math.PI / 2; nose.position.set(0, 0.4, 0.42); g.add(nose);
+  const sh = new THREE.Mesh(new THREE.CircleGeometry(0.32, 14),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
+  sh.rotation.x = -Math.PI / 2; sh.position.y = 0.02; g.add(sh);
+  scene.add(g);
+  return { g, mat, shadow: sh, base: new THREE.Color(colorHex) };
+}
+const playerArt = makeActor(0xcf4f52), enemyArt = makeActor(0x8b93a4);
+const playerBar = makeBar(0.95, 0x4fc98a), enemyBar = makeBar(0.95, 0xd8524f);
+
+const P = {
+  pos: new THREE.Vector3(), vel: new THREE.Vector3(), vy: 0, air: false, facing: 0,
+  rooted: 0, guarding: false, wasGuarding: false, guardLock: 0, sprinting: false, sprintBan: 0,
+  stamina: 1, exhausted: false, hp: 100, maxHp: 100, flash: 0, dead: 0,
+};
+const E = {
+  pos: new THREE.Vector3(), vel: new THREE.Vector3(), vy: 0, air: false, facing: Math.PI,
+  hp: 120, maxHp: 120, flash: 0, dead: 0, state: 'approach', t: 0, atkCd: 0, strafe: 1, hitUsed: false,
+  speed: 3.15, range: 1.7, arcDeg: 110, dmg: 12, kb: 6.5,
+  fleeRolled: false, fleeT: 0, fleeTo: null, lastHit: 99,
+};
+
+function playerStart() {
+  const s = MAP.starts[0];
+  if (s) return { x: s.x, z: s.z };
+  let best = null, bd = 1e9;
+  for (const t of MAP.tiles.values()) {
+    if (t.b || t.t === TERRAIN.water) continue;
+    const w = axialToWorld(t.q, t.r), d = Math.hypot(w.x, w.z);
+    if (d < bd) { bd = d; best = w; }
+  }
+  return best || { x: 0, z: 0 };
+}
+function walkable(t) { return t && !t.b && t.t !== TERRAIN.water; }
+function treeClear(x, z) { return !MAP.trees.some(t => Math.hypot(t.x - x, t.z - z) < TREE_R + ACTOR_R + 0.1); }
+
+// By default, spawn 4-7 tiles from the player, in a direction drawn from a bag
+// of six so successive spawns come from different sides rather than the same
+// corner. With "Painted spawns" on, use the map's spawn markers instead.
+let usePaintedSpawns = false;
+const spawnMarkerBag = { map: null, bag: null };
+function paintedSpawn() {
+  if (!MAP.spawns.length) return null;
+  if (spawnMarkerBag.map !== MAP.spawns) {
+    spawnMarkerBag.map = MAP.spawns; spawnMarkerBag.bag = new Bag(MAP.spawns.map((_, i) => i));
+  }
+  for (let i = 0; i < MAP.spawns.length; i++) {
+    const s = MAP.spawns[spawnMarkerBag.bag.next()], t = tileAt(s.x, s.z);
+    if (walkable(t) && treeClear(s.x, s.z) && Math.hypot(s.x - P.pos.x, s.z - P.pos.z) > 3) return { x: s.x, z: s.z, h: t.h };
+  }
+  return null;
+}
+function nearestWalkable(x, z, minD) {
+  let best = null, bd = 1e9;
+  for (const t of MAP.tiles.values()) {
+    if (!walkable(t)) continue;
+    const w = axialToWorld(t.q, t.r), d = Math.hypot(w.x - x, w.z - z);
+    if (d >= minD && d < bd && treeClear(w.x, w.z)) { bd = d; best = { x: w.x, z: w.z, h: t.h }; }
+  }
+  return best;
+}
+function spawnEnemy() {
+  const g = tileAt(P.pos.x, P.pos.z), gh = g ? g.h : 0;
+  let spot = usePaintedSpawns ? paintedSpawn() : null;
+  for (let attempt = 0; attempt < 6 && !spot; attempt++) {
+    const base = spawnDirBag.next() * Math.PI / 3;
+    for (const off of [0, 0.35, -0.35, 0.7, -0.7]) {
+      for (let d = 4; d <= 7 && !spot; d += 0.5) {
+        const x = P.pos.x + Math.sin(base + off) * d, z = P.pos.z + Math.cos(base + off) * d;
+        const t = tileAt(x, z);
+        if (walkable(t) && Math.abs(t.h - gh) <= 0.5 && treeClear(x, z)) spot = { x, z, h: t.h };
+      }
+      if (spot) break;
+    }
+  }
+  if (!spot) {
+    for (const t of MAP.tiles.values()) {
+      if (!walkable(t)) continue;
+      const w = axialToWorld(t.q, t.r), d = Math.hypot(w.x - P.pos.x, w.z - P.pos.z);
+      if (d > 3 && d < 9) { spot = { x: w.x, z: w.z, h: t.h }; break; }
+    }
+  }
+  spot = spot || nearestWalkable(P.pos.x, P.pos.z, 2) || nearestWalkable(P.pos.x, P.pos.z, 0) ||
+    { x: P.pos.x, z: P.pos.z, h: gh };
+  E.pos.set(spot.x, spot.h, spot.z); E.vel.set(0, 0, 0); E.vy = 0; E.air = false;
+  E.hp = E.maxHp; E.state = 'approach'; E.t = 0; E.atkCd = 0.8; E.dead = 0;
+  E.fleeRolled = false; E.fleeTo = null; E.lastHit = 99;
+  enemyArt.g.rotation.set(0, 0, 0);
+  clearTelegraph();
+}
+
+/* ---------- combat geometry ---------------------------------------------- */
+const ARC_FWD = -Math.PI / 2;           // ring theta that points along an actor's +Z forward
+const angleTo = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
+function wrapPi(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+function inArc(from, facing, to, range, arcDeg) {
+  const dx = to.x - from.x, dz = to.z - from.z;
+  if (Math.hypot(dx, dz) > range) return false;
+  return Math.abs(wrapPi(Math.atan2(dx, dz) - facing)) <= arcDeg * Math.PI / 360;
+}
+const fxPool = [];
+function arcFx(at, facing, range, arcDeg, color, life, opacity = 0.72) {
+  const rad = arcDeg * Math.PI / 180, g = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.RingGeometry(0.3, range, 24, 1, ARC_FWD - rad / 2, rad),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide }));
+  mesh.rotation.x = -Math.PI / 2; g.add(mesh);
+  g.position.copy(at); g.position.y += 0.12; g.rotation.y = facing;
+  scene.add(g);
+  const fx = { g, mesh, life, max: life, kind: 'arc' }; fxPool.push(fx); return fx;
+}
+function pulseFx(at, maxR, color, life) {
+  const mesh = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.32, 32),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+  mesh.rotation.x = -Math.PI / 2; mesh.position.copy(at); mesh.position.y += 0.1;
+  scene.add(mesh); fxPool.push({ g: mesh, mesh, life, max: life, kind: 'pulse', maxR });
+}
+const bolts = [];
+function fireBolt() {
+  const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.3, 4, 8), new THREE.MeshBasicMaterial({ color: 0x8be0ff }));
+  m.rotation.x = Math.PI / 2; m.position.copy(P.pos); m.position.y += 0.66; scene.add(m);
+  bolts.push({ m, dir: new THREE.Vector3(Math.sin(P.facing), 0, Math.cos(P.facing)), life: ACT.bolt.life });
+}
+function removeBolt(i) { const b = bolts[i]; scene.remove(b.m); b.m.geometry.dispose(); b.m.material.dispose(); bolts.splice(i, 1); }
+const guardDome = new THREE.Mesh(new THREE.SphereGeometry(0.7, 14, 10),
+  new THREE.MeshBasicMaterial({ color: 0x6ea8ff, transparent: true, opacity: 0.22 }));
+guardDome.visible = false; scene.add(guardDome);
+
+/* ---------- damage ------------------------------------------------------- */
+let godMode = false, freezeAI = false;
+const flashEl = document.getElementById('flash');
+let flashTimer = 0;
+function hurtEnemy(dmg, fromPos, kb) {
+  if (E.dead > 0) return;
+  const fleeing = E.state === 'flee' || E.state === 'regroup';
+  const d = fleeing ? dmg * 1.3 : dmg;          // fleeing drops its guard
+  E.hp -= d; E.flash = 0.18; E.lastHit = 0;
+  const a = angleTo(fromPos, E.pos);
+  E.vel.x += Math.sin(a) * kb; E.vel.z += Math.cos(a) * kb;
+  if (E.hp <= 0) { E.hp = 0; E.dead = 2.6; E.state = 'dead'; clearTelegraph(); lockOn = false; return; }
+  if (fleeing) return;                           // a routed enemy keeps running
+  // One roll per life: below 10% health there is a 15% chance it breaks.
+  if (!E.fleeRolled && E.hp < E.maxHp * 0.10) {
+    E.fleeRolled = true;
+    if (Math.random() < 0.15) { startFlee(); return; }
+  }
+  E.state = 'stagger'; E.t = 0.12 + dmg * 0.008;
+}
+function hurtPlayer(dmg, fromPos, kb) {
+  if (P.dead > 0 || godMode) return;
+  let d = dmg, k = kb;
+  if (P.guarding) { d *= 0.3; k *= 0.25; P.stamina = Math.max(0, P.stamina - 0.22); }
+  P.hp -= d; P.flash = 0.2;
+  flashEl.style.opacity = P.guarding ? '0.3' : '0.75';
+  clearTimeout(flashTimer);                     // overlapping hits restart the fade
+  flashTimer = setTimeout(() => { flashEl.style.opacity = '0'; }, 90);
+  const a = angleTo(fromPos, P.pos);
+  P.vel.x += Math.sin(a) * k; P.vel.z += Math.cos(a) * k;
+  P.rooted = Math.max(P.rooted, 0.2);
+  if (P.hp <= 0) { P.hp = 0; P.dead = 1.6; }
+}
+
+/* ---------- player abilities --------------------------------------------- */
+const ACT = {
+  light: { cd: 0.272, t: 0, windup: 0.05, root: 0.10, lunge: 2.2, dmg: 7,  range: 1.30, arc: 105, kb: 1.2 },
+  heavy: { cd: 0.95,  t: 0, windup: 0.28, root: 0.40, lunge: 4.0, dmg: 22, range: 1.75, arc: 155, kb: 9.5 },
+  slam:  { cd: 5.00,  t: 0, windup: 0.22, root: 0.45, lunge: 0,   dmg: 16, radial: 3.1, kb: 11 },
+  bolt:  { cd: 1.20,  t: 0, windup: 0.08, root: 0.14, lunge: 0,   dmg: 11, speed: 13, life: 1.6, kb: 4 },
+};
+// Horizontal distance. Arcs, bolts and slam all measure on the ground plane
+// until the height-combat rules exist.
+const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const pending = [];
+function resolve(name) {
+  const a = ACT[name];
+  if (name === 'bolt') { fireBolt(); return; }
+  if (a.radial) {
+    pulseFx(P.pos, a.radial, 0xffb0e0, 0.5);
+    if (E.dead <= 0 && flatDist(P.pos, E.pos) < a.radial) hurtEnemy(a.dmg, P.pos, a.kb);
+    return;
+  }
+  arcFx(P.pos, P.facing, a.range, a.arc, name === 'heavy' ? 0xff9b6a : 0xffe08a, name === 'heavy' ? 0.26 : 0.17);
+  if (E.dead <= 0 && inArc(P.pos, P.facing, E.pos, a.range, a.arc)) hurtEnemy(a.dmg, P.pos, a.kb);
+}
+function trigger(name) {
+  const a = ACT[name];
+  // Guard blocks attacking, and so does the brief window after letting go of it.
+  if (!a || a.t > 0 || P.rooted > 0 || P.dead > 0 || P.guarding || P.guardLock > 0) return;
+  if (P.sprinting) { P.sprinting = false; P.sprintBan = 0.3; }  // attacking ends the sprint
+  a.t = a.cd;
+  P.rooted = Math.max(P.rooted, a.root);
+  if (a.lunge) {
+    const f = new THREE.Vector3(Math.sin(P.facing), 0, Math.cos(P.facing));
+    pending.push({ at: a.windup, fn: () => P.vel.addScaledVector(f, a.lunge) });
+  }
+  pending.push({ at: a.windup, fn: () => resolve(name) });
+}
+
+/* ---------- key bindings ------------------------------------------------- */
+const ACTIONS = [
+  ['up', 'Move up'], ['down', 'Move down'], ['left', 'Move left'], ['right', 'Move right'],
+  ['jump', 'Jump'], ['sprint', 'Sprint (hold)'], ['lock', 'Lock-on toggle'],
+  ['light', 'Light attack'], ['heavy', 'Heavy attack'], ['slam', 'Slam'], ['bolt', 'Bolt'],
+  ['guard', 'Guard (hold)'], ['camL', 'Camera left'], ['camR', 'Camera right'],
+  ['hud', 'Hide panels'], ['pause', 'Pause'],
+];
+const DEFAULT_BINDS = {
+  up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft',
+  lock: 'Tab', light: 'KeyJ', heavy: 'KeyK', slam: 'KeyI', bolt: 'KeyO', guard: 'KeyL',
+  camL: 'KeyQ', camR: 'KeyE', hud: 'KeyH', pause: 'Escape',
+};
+let binds = { ...DEFAULT_BINDS };
+try { const s = JSON.parse(localStorage.getItem('hexarena.binds') || 'null'); if (s) binds = { ...DEFAULT_BINDS, ...s }; } catch {}
+const saveBinds = () => { try { localStorage.setItem('hexarena.binds', JSON.stringify(binds)); } catch {} };
+const normCode = c => ({ ShiftRight: 'ShiftLeft', ControlRight: 'ControlLeft', AltRight: 'AltLeft', MetaRight: 'MetaLeft' }[c] || c);
+function keyLabel(c) {
+  if (!c) return '—';
+  if (c.startsWith('Key')) return c.slice(3);
+  if (c.startsWith('Digit')) return c.slice(5);
+  return ({ ShiftLeft: 'Shift', ControlLeft: 'Ctrl', AltLeft: 'Alt', MetaLeft: 'Cmd', Space: 'Space',
+    Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    Backquote: '`', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Enter: 'Enter',
+    Backspace: 'Bksp', BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=' }[c]) || c;
+}
+const isDown = action => down.has(binds[action]);
+let listening = null;
+
+/* ---------- input -------------------------------------------------------- */
+const down = new Set();
+let yawIndex = 0, yawTarget = 0, yawCurrent = 0, hudVisible = true, lockOn = false;
+let paused = false, stepOnce = false, timeScale = 1;
+
+addEventListener('keydown', e => {
+  const code = normCode(e.code);
+  if (listening) {
+    e.preventDefault();
+    if (code !== 'Escape') {
+      const clash = Object.keys(binds).find(a => binds[a] === code && a !== listening);
+      if (clash) binds[clash] = binds[listening];   // swap rather than leave a hole
+      binds[listening] = code; saveBinds();
+    }
+    listening = null; renderBinds(); renderControls(); return;
+  }
+  if (code === 'Tab' || Object.values(binds).includes(code)) e.preventDefault();
+  if (code === binds.pause || (code === 'KeyP' && !Object.values(binds).includes('KeyP')) || (paused && code === 'Escape')) {
+    setPaused(!paused); return;
+  }
+  if (paused || e.repeat) return;
+  down.add(code);
+  if (code === binds.hud) { hudVisible = !hudVisible; $('hud').style.display = hudVisible ? '' : 'none'; }
+  if (code === binds.camL) { yawIndex--; yawTarget = yawIndex * Math.PI / 3; }
+  if (code === binds.camR) { yawIndex++; yawTarget = yawIndex * Math.PI / 3; }
+  if (code === binds.lock) lockOn = !lockOn && E.dead <= 0;
+  if (code === binds.light) trigger('light');
+  if (code === binds.heavy) trigger('heavy');
+  if (code === binds.slam) trigger('slam');
+  if (code === binds.bolt) trigger('bolt');
+  if (code === binds.jump && !P.air && P.rooted <= 0 && P.dead <= 0) { P.vy = JUMP_V; P.air = true; }
+});
+addEventListener('keyup', e => down.delete(normCode(e.code)));
+addEventListener('blur', () => down.clear());
+
+function inputDir() {
+  const fwd = new THREE.Vector3(-Math.sin(yawCurrent), 0, -Math.cos(yawCurrent));
+  const right = new THREE.Vector3(-fwd.z, 0, fwd.x), v = new THREE.Vector3();
+  if (isDown('up')) v.add(fwd); if (isDown('down')) v.sub(fwd);
+  if (isDown('right')) v.add(right); if (isDown('left')) v.sub(right);
+  if (v.lengthSq() > 0) v.normalize();
+  return v;
+}
+
+/* ---------- shared actor physics ----------------------------------------- */
+function tryMove(a, dx, dz) {
+  const here = tileAt(a.pos.x, a.pos.z), baseH = here ? here.h : 0;
+  const ok = (nx, nz) => {
+    const t = tileAt(nx, nz);
+    if (!t || t.b) return false;                 // obstacles are never passable
+    if (a.air) return a.pos.y >= t.h - 0.04;
+    return (t.h - baseH) <= STEP_MAX;            // step up is capped; stepping down is a fall
+  };
+  if (ok(a.pos.x + dx, a.pos.z + dz)) { a.pos.x += dx; a.pos.z += dz; }
+  else if (ok(a.pos.x + dx, a.pos.z)) { a.pos.x += dx; a.vel.z *= 0.4; }
+  else if (ok(a.pos.x, a.pos.z + dz)) { a.pos.z += dz; a.vel.x *= 0.4; }
+  else { a.vel.x *= 0.1; a.vel.z *= 0.1; }
+  // trees are solid trunks: push out along the contact normal
+  for (const t of MAP.trees) {
+    const ex = a.pos.x - t.x, ez = a.pos.z - t.z, d = Math.hypot(ex, ez), min = TREE_R + ACTOR_R;
+    if (d < min && d > 1e-4 && a.pos.y < t.y + 1.6) {
+      const nx = t.x + ex / d * min, nz = t.z + ez / d * min;
+      const tt = tileAt(nx, nz);
+      if (tt && !tt.b) { a.pos.x = nx; a.pos.z = nz; }
+      const vn = (a.vel.x * ex + a.vel.z * ez) / d;
+      if (vn < 0) { a.vel.x -= vn * ex / d; a.vel.z -= vn * ez / d; }
+    }
+  }
+}
+function inBush(a) { return MAP.bushes.some(b => Math.hypot(b.x - a.pos.x, b.z - a.pos.z) < 0.42); }
+function physics(a, dt) {
+  tryMove(a, a.vel.x * dt, a.vel.z * dt);
+  const g = tileAt(a.pos.x, a.pos.z) || { h: 0, t: TERRAIN.grass };
+  if (a.air) {
+    a.vy -= GRAVITY * dt; a.pos.y += a.vy * dt;
+    if (a.pos.y <= g.h && a.vy <= 0) { a.pos.y = g.h; a.vy = 0; a.air = false; }
+  } else if (a.pos.y > g.h + 0.06) { a.air = true; a.vy = 0; }
+  else a.pos.y += (g.h - a.pos.y) * Math.min(1, dt * 18);
+  return g;
+}
+
+/* ---------- enemy AI ----------------------------------------------------- */
+let telegraph = null;
+function startTelegraph() { clearTelegraph(); telegraph = arcFx(E.pos, E.facing, E.range, E.arcDeg, 0xff3b30, 999, 0.25); }
+function clearTelegraph() {
+  if (!telegraph) return;
+  const i = fxPool.indexOf(telegraph); if (i >= 0) fxPool.splice(i, 1);
+  scene.remove(telegraph.g); telegraph.mesh.geometry.dispose(); telegraph.mesh.material.dispose();
+  telegraph = null;
+}
+// Flee: pick the farthest of a handful of walkable spots from the player, run
+// there, then regroup and regenerate until it is fit to fight again.
+function startFlee() {
+  clearTelegraph();
+  let best = null, bd = -1;
+  const all = [...MAP.tiles.values()].filter(walkable);
+  for (let i = 0; i < 40; i++) {
+    const t = all[(Math.random() * all.length) | 0], w = axialToWorld(t.q, t.r);
+    const d = Math.hypot(w.x - P.pos.x, w.z - P.pos.z);
+    if (d > bd && treeClear(w.x, w.z)) { bd = d; best = { x: w.x, z: w.z }; }
+  }
+  // Every sample can land beside a tree on a crowded map; then stand and regroup.
+  E.fleeTo = best || { x: E.pos.x, z: E.pos.z }; E.state = 'flee'; E.fleeT = 0; E.fleeRolled = true;
+}
+const FLEE_REGEN = 2.0, FLEE_RETURN = 0.40;    // hp per second; fraction of max to come back
+
+function enemyAI(dt) {
+  // The death countdown runs even when frozen, so a frozen enemy still respawns.
+  if (E.dead > 0) {
+    E.dead -= dt;
+    enemyArt.g.rotation.z = Math.min(Math.PI / 2, enemyArt.g.rotation.z + dt * 4);
+    if (E.dead <= 0) spawnEnemy();
+    E.vel.multiplyScalar(Math.exp(-6 * dt));
+    return;
+  }
+  if (freezeAI) { E.vel.multiplyScalar(Math.exp(-9 * dt)); physics(E, dt); return; }
+  E.t -= dt; E.atkCd = Math.max(0, E.atkCd - dt); E.lastHit += dt;
+  const dx = P.pos.x - E.pos.x, dz = P.pos.z - E.pos.z, d = Math.hypot(dx, dz);
+  const toP = new THREE.Vector3(dx / (d || 1), 0, dz / (d || 1));
+  const steer = (dir, spd) => {
+    const g = tileAt(E.pos.x, E.pos.z), mult = (g ? g.t.speed : 1) * (inBush(E) ? TUNE.bushMult : 1);
+    E.vel.x += (dir.x * spd * mult - E.vel.x) * Math.min(1, dt * 9);
+    E.vel.z += (dir.z * spd * mult - E.vel.z) * Math.min(1, dt * 9);
+  };
+  const face = (ax = dx, az = dz) => { E.facing += wrapPi(Math.atan2(ax, az) - E.facing) * Math.min(1, dt * 9); };
+  const regen = () => { if (E.lastHit > 2) E.hp = Math.min(E.maxHp, E.hp + FLEE_REGEN * dt); };
+
+  switch (E.state) {
+    case 'approach':
+      face();
+      if (d > E.range - 0.3) steer(toP, E.speed);
+      else if (E.atkCd <= 0) { E.state = 'windup'; E.t = 0.5; startTelegraph(); }
+      else { E.state = 'circle'; E.t = 0.7; }
+      break;
+    case 'circle': {
+      face();
+      const side = new THREE.Vector3(toP.z * E.strafe, 0, -toP.x * E.strafe);
+      side.addScaledVector(toP, d > E.range + 0.4 ? 0.55 : -0.2).normalize();
+      steer(side, E.speed * 0.8);
+      if (d > 3.2) E.state = 'approach';
+      else if (E.t <= 0 && E.atkCd <= 0) { E.state = 'commit'; E.t = 1.3; }
+      break; }
+    case 'commit':
+      face(); steer(toP, E.speed * 1.15);
+      if (d <= E.range - 0.3) { E.state = 'windup'; E.t = 0.5; startTelegraph(); }
+      else if (E.t <= 0) { E.state = 'circle'; E.t = 0.6; E.atkCd = 0.5; }
+      break;
+    case 'windup':
+      face(); E.vel.multiplyScalar(Math.exp(-9 * dt));
+      if (d > E.range - 0.5) steer(toP, E.speed * 0.55);
+      if (telegraph) {
+        telegraph.g.position.set(E.pos.x, E.pos.y + 0.12, E.pos.z);
+        telegraph.g.rotation.y = E.facing;
+        telegraph.mesh.material.opacity = 0.22 + 0.5 * (1 - Math.max(0, E.t) / 0.5);
+      }
+      if (E.t <= 0) {
+        E.state = 'strike'; E.t = 0.18; E.hitUsed = false; clearTelegraph();
+        arcFx(E.pos, E.facing, E.range, E.arcDeg, 0xff5a4a, 0.24, 0.8);
+        E.vel.x += Math.sin(E.facing) * 4.6; E.vel.z += Math.cos(E.facing) * 4.6;
+      }
+      break;
+    case 'strike':
+      if (!E.hitUsed && !P.air && inArc(E.pos, E.facing, P.pos, E.range + 0.2, E.arcDeg)) {
+        hurtPlayer(E.dmg, E.pos, E.kb); E.hitUsed = true;
+      }
+      if (E.t <= 0) { E.state = 'recover'; E.t = 0.45; }
+      E.vel.multiplyScalar(Math.exp(-3 * dt)); break;
+    case 'recover':
+      E.vel.multiplyScalar(Math.exp(-6 * dt));
+      if (E.t <= 0) { E.state = 'circle'; E.t = 0.6 + Math.random() * 0.7; E.atkCd = 1.0; E.strafe = strafeBag.next(); }
+      break;
+    case 'stagger':
+      clearTelegraph(); E.vel.multiplyScalar(Math.exp(-4 * dt));
+      if (E.t <= 0) { E.state = 'approach'; E.atkCd = Math.max(E.atkCd, 0.35); }
+      break;
+    case 'flee': {
+      E.fleeT += dt; regen();
+      const tx = E.fleeTo.x - E.pos.x, tz = E.fleeTo.z - E.pos.z, td = Math.hypot(tx, tz);
+      face(tx, tz);
+      if (td > 1.2 && E.fleeT < 7) steer(new THREE.Vector3(tx / td, 0, tz / td), E.speed * 1.3);
+      else { E.state = 'regroup'; E.t = 0; }
+      break; }
+    case 'regroup':
+      face(); regen(); E.vel.multiplyScalar(Math.exp(-6 * dt));
+      if (E.hp >= E.maxHp * FLEE_RETURN) { E.state = 'approach'; E.atkCd = 0.6; }
+      break;
+  }
+  physics(E, dt);
+}
+
+/* ---------- framing ------------------------------------------------------ */
+let bufW = 960, bufH = 540;
+function layout() {
+  const vw = innerWidth, vh = innerHeight, s = cfg.scale;
+  if (cfg.adaptive) { bufW = Math.max(320, Math.floor(vw / s)); bufH = Math.max(180, Math.floor(vh / s)); }
+  else { bufW = 960; bufH = 540; }
+  renderer.setSize(bufW, bufH, false);
+  canvas.style.width = (bufW * s) + 'px'; canvas.style.height = (bufH * s) + 'px';
+  const fw = bufW / cfg.pxPerUnit, fh = bufH / cfg.pxPerUnit;
+  camera.left = -fw / 2; camera.right = fw / 2; camera.top = fh / 2; camera.bottom = -fh / 2;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', layout);
+
+const $ = id => document.getElementById(id);
+$('sPitch').oninput = e => { cfg.pitch = +e.target.value * Math.PI / 180; $('vPitch').textContent = e.target.value + '°'; };
+$('sPpu').oninput = e => { cfg.pxPerUnit = +e.target.value; $('vPpu').textContent = e.target.value; layout(); };
+$('sScale').oninput = e => { cfg.scale = +e.target.value; $('vScale').textContent = '×' + e.target.value; layout(); };
+function setMode(ad) {
+  cfg.adaptive = ad; $('bAdaptive').setAttribute('aria-pressed', String(ad));
+  $('bExact').setAttribute('aria-pressed', String(!ad)); layout();
+}
+$('bAdaptive').onclick = () => setMode(true);
+$('bExact').onclick = () => setMode(false);
+
+/* ---------- controls panel and rebinding UI ------------------------------- */
+function renderControls() {
+  const L = a => `<kbd>${keyLabel(binds[a])}</kbd>`;
+  const rows = [
+    [L('up') + L('left') + L('down') + L('right'), 'move'], [L('sprint'), 'sprint (hold)'],
+    [L('jump'), 'jump'], [L('camL') + L('camR'), 'rotate 60°'], [L('lock'), 'lock‑on toggle'],
+    [L('light'), 'light attack'], [L('heavy'), 'heavy attack'], [L('slam'), 'slam'],
+    [L('bolt'), 'bolt'], [L('guard'), 'guard (hold)'], [L('hud'), 'hide panels'], [L('pause'), 'pause / dev'],
+  ];
+  $('keyList').innerHTML = rows.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join('');
+}
+function renderBinds() {
+  $('bindList').innerHTML = ACTIONS.map(([a, label]) =>
+    `<div class="bind"><span>${label}</span><button data-bind="${a}" class="${listening === a ? 'listen' : ''}">${listening === a ? 'press a key' : keyLabel(binds[a])}</button></div>`).join('');
+  $('bindList').querySelectorAll('button[data-bind]').forEach(b => b.onclick = () => { listening = b.dataset.bind; renderBinds(); });
+}
+$('mBindReset').onclick = () => { binds = { ...DEFAULT_BINDS }; saveBinds(); renderBinds(); renderControls(); };
+
+/* ---------- pause menu ---------------------------------------------------- */
+const camTarget = new THREE.Vector3();
+function setPaused(v) {
+  paused = v; listening = null;
+  $('pause').classList.toggle('on', v);
+  if (v) { down.clear(); refreshMenuFacts(); renderBinds(); }
+}
+function refreshMenuFacts() {
+  const charPx = CHAR_H * cfg.pxPerUnit * Math.cos(cfg.pitch), cell = Math.ceil(charPx / 8) * 8;
+  $('mPitch').textContent = Math.round(cfg.pitch * 180 / Math.PI) + '°';
+  $('mChar').textContent = charPx.toFixed(0) + 'px';
+  $('mCell').textContent = cell + ' × ' + (cell + 16);
+  $('mBuf').textContent = bufW + '×' + bufH;
+}
+$('mResume').onclick = () => setPaused(false);
+const SPEEDS = { mT100: 1, mT050: 0.5, mT025: 0.25 };
+for (const id of Object.keys(SPEEDS)) $(id).onclick = () => {
+  timeScale = SPEEDS[id];
+  for (const k of Object.keys(SPEEDS)) $(k).setAttribute('aria-pressed', String(k === id));
+};
+$('mStep').onclick = () => { stepOnce = true; };
+function resetFight() {
+  const s = playerStart(), t = tileAt(s.x, s.z);
+  P.pos.set(s.x, t ? t.h : 0, s.z); P.vel.set(0, 0, 0); P.vy = 0; P.air = false;
+  P.hp = P.maxHp; P.dead = 0; P.stamina = 1; P.exhausted = false; lockOn = false;
+  P.rooted = 0; P.guardLock = 0; P.sprintBan = 0;
+  // Nothing from the previous fight carries over: queued attacks, bolts, cooldowns.
+  pending.length = 0;
+  for (let i = bolts.length - 1; i >= 0; i--) removeBolt(i);
+  for (const k in ACT) ACT[k].t = 0;
+  camTarget.copy(P.pos); spawnEnemy();
+}
+$('mReset').onclick = resetFight;
+const toggle = (id, get, set) => { $(id).onclick = () => { set(!get()); $(id).setAttribute('aria-pressed', String(get())); }; };
+toggle('mGod', () => godMode, v => godMode = v);
+toggle('mFreeze', () => freezeAI, v => freezeAI = v);
+toggle('mCut', () => CUT.uCutOn.value > 0.5, v => CUT.uCutOn.value = v ? 1 : 0);
+toggle('mSpawns', () => usePaintedSpawns, v => usePaintedSpawns = v);
+$('mRout').onclick = () => { if (E.dead <= 0) { startFlee(); setPaused(false); } };
+
+// Jump-to works on any map: nearest tile of the type, measured from the player.
+document.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => {
+  const kind = b.dataset.jump;
+  let target = null;
+  if (kind === 'start') { const s = playerStart(); target = { x: s.x, z: s.z }; }
+  else {
+    let cands = [...MAP.tiles.values()].filter(t => !t.b);
+    if (kind === 'high') { const top = Math.max(...cands.map(t => t.h)); cands = cands.filter(t => t.h >= top - 0.01); }
+    else cands = cands.filter(t => t.t.name === kind);
+    let bd = 1e9;
+    for (const t of cands) {
+      const w = axialToWorld(t.q, t.r), d = Math.hypot(w.x - P.pos.x, w.z - P.pos.z);
+      if (d < bd && treeClear(w.x, w.z)) { bd = d; target = w; }
+    }
+  }
+  if (!target) { $('mapMsg').textContent = 'no ' + kind + ' on this map'; return; }
+  const t = tileAt(target.x, target.z);
+  P.pos.set(target.x, t ? t.h : 0, target.z); P.vel.set(0, 0, 0); P.vy = 0; P.air = false;
+  camTarget.copy(P.pos); setPaused(false);
+});
+
+/* ---------- loading maps --------------------------------------------------- */
+function loadMap(data, name) {
+  const m = parseMap(data, name);
+  Object.assign(MAP, m);
+  buildWorld(); resetFight();
+  const nb = [...MAP.tiles.values()].filter(t => t.b).length;
+  $('rMap').textContent = MAP.name;
+  return `${MAP.name}: ${MAP.tiles.size} tiles, ${nb} obstacles, ${MAP.trees.length} trees, ${MAP.bushes.length} bushes` +
+    (m.migrated ? `, ${m.migrated} old obstacle objects moved onto tiles` : '');
+}
+function tryLoad(text, name) {
+  try { $('mapMsg').textContent = loadMap(JSON.parse(text), name); }
+  catch (err) { $('mapMsg').textContent = 'could not load: ' + err.message; }
+}
+$('mMapTest').onclick = () => { $('mapMsg').textContent = loadMap(TEST_MAP_1, 'Test map 1'); };
+$('mMapArena').onclick = () => { $('mapMsg').textContent = loadMap(proceduralArena(), 'Arena'); };
+$('mFile').onchange = e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  const fr = new FileReader();
+  fr.onload = () => tryLoad(String(fr.result), f.name.replace(/\.json$/i, ''));
+  fr.readAsText(f);
+};
+$('mPasteToggle').onclick = () => { const b = $('pasteBox'); b.style.display = b.style.display === 'none' ? '' : 'none'; };
+$('mPasteLoad').onclick = () => tryLoad($('mPaste').value, 'Pasted map');
+
+/* ---------- loop ------------------------------------------------------------ */
+let last = performance.now(), fpsAcc = 0, fpsN = 0, hudClock = 0;
+const WHITE = new THREE.Color(0xffffff), FLEE_TINT = new THREE.Color(0xdfe9ff);
+const tmpV = new THREE.Vector3();
+
+function frame(now) {
+  const raw = Math.min(0.05, (now - last) / 1000); last = now;
+  fpsAcc += raw; fpsN++;
+  if (paused && !stepOnce) { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
+  const dt = stepOnce ? 1 / 60 : raw * timeScale;
+  stepOnce = false;
+
+  yawCurrent += (yawTarget - yawCurrent) * Math.min(1, dt * TUNE.yawEase);
+  if (E.dead > 0) lockOn = false;
+  if (lockOn) {
+    const want = angleTo(P.pos, E.pos);
+    yawCurrent += wrapPi((want + Math.PI) - yawCurrent) * Math.min(1, dt * 6);
+    P.facing += wrapPi(want - P.facing) * Math.min(1, dt * 12);
+    yawIndex = Math.round(yawCurrent / (Math.PI / 3)); yawTarget = yawIndex * Math.PI / 3;
+  }
+
+  for (const k in ACT) ACT[k].t = Math.max(0, ACT[k].t - dt);
+  P.rooted = Math.max(0, P.rooted - dt); P.guardLock = Math.max(0, P.guardLock - dt);
+  P.sprintBan = Math.max(0, P.sprintBan - dt);
+  P.flash = Math.max(0, P.flash - dt); E.flash = Math.max(0, E.flash - dt);
+  for (let i = pending.length - 1; i >= 0; i--) {
+    pending[i].at -= dt;
+    if (pending[i].at <= 0) { pending[i].fn(); pending.splice(i, 1); }
+  }
+  if (P.dead > 0) { P.dead -= dt; if (P.dead <= 0) resetFight(); }
+
+  // --- stamina: one pool for sprint and guard. Empty it and you are winded
+  // until it climbs back past 20%, so it cannot be feathered at zero.
+  const wish = (P.rooted > 0 || P.dead > 0) ? new THREE.Vector3() : inputDir();
+  if (P.stamina <= 0.001) P.exhausted = true;
+  if (P.exhausted && P.stamina >= TUNE.windedUntil) P.exhausted = false;
+  P.guarding = isDown('guard') && !P.exhausted && P.rooted <= 0 && !P.air && P.dead <= 0;
+  if (P.wasGuarding && !P.guarding) P.guardLock = 0.12;
+  P.wasGuarding = P.guarding;
+  P.sprinting = isDown('sprint') && !P.exhausted && !P.guarding && P.sprintBan <= 0 && wish.lengthSq() > 0 && P.dead <= 0;
+  const drain = (P.guarding ? TUNE.guardDrain : 0) + (P.sprinting ? TUNE.sprintDrain : 0);
+  P.stamina = Math.max(0, Math.min(1, P.stamina + (drain > 0 ? -drain : TUNE.staminaRefill) * dt));
+  guardDome.visible = P.guarding;
+  if (P.guarding) guardDome.position.set(P.pos.x, P.pos.y + 0.66, P.pos.z);
+
+  // --- player movement
+  const ground = tileAt(P.pos.x, P.pos.z) || { h: 0, t: TERRAIN.grass };
+  const terr = ground.t;
+  const bush = inBush(P);
+  const top = TUNE.walkSpeed * terr.speed * (P.guarding ? TUNE.guardMoveMult : 1) *
+    (P.sprinting ? TUNE.sprintMult : 1) * (bush ? TUNE.bushMult : 1);
+  if (wish.lengthSq() > 0) {
+    const k = 1 - Math.exp(-(P.air ? TUNE.accelAir : TUNE.accelGround) * dt);
+    P.vel.x += (wish.x * top - P.vel.x) * k; P.vel.z += (wish.z * top - P.vel.z) * k;
+  } else if (!P.air) {
+    const k = Math.exp(-terr.grip * dt); P.vel.x *= k; P.vel.z *= k;
+  }
+  physics(P, dt);
+  const spd = Math.hypot(P.vel.x, P.vel.z);
+  if (!lockOn && spd > 0.35) P.facing += wrapPi(Math.atan2(P.vel.x, P.vel.z) - P.facing) * Math.min(1, dt * 15);
+
+  enemyAI(dt);
+
+  // --- present
+  playerArt.g.position.copy(P.pos); playerArt.g.rotation.y = P.facing;
+  enemyArt.g.position.copy(E.pos); enemyArt.g.rotation.y = E.facing;
+  playerArt.mat.color.copy(playerArt.base).lerp(WHITE, P.flash * 4);
+  const fleeing = E.state === 'flee' || E.state === 'regroup';
+  enemyArt.mat.color.copy(enemyArt.base).lerp(FLEE_TINT, fleeing ? 0.55 : 0).lerp(WHITE, E.flash * 4);
+  playerArt.shadow.position.y = (ground.h - P.pos.y) + 0.02;
+  const eg = tileAt(E.pos.x, E.pos.z);
+  enemyArt.shadow.position.y = ((eg ? eg.h : 0) - E.pos.y) + 0.02;
+  playerBar.g.position.set(P.pos.x, P.pos.y + CHAR_H + 0.3, P.pos.z);
+  enemyBar.g.position.set(E.pos.x, E.pos.y + CHAR_H + 0.3, E.pos.z);
+  playerBar.g.quaternion.copy(camera.quaternion); enemyBar.g.quaternion.copy(camera.quaternion);
+  setBar(playerBar, P.hp / P.maxHp); setBar(enemyBar, E.hp / E.maxHp);
+  enemyBar.g.visible = E.dead <= 0;
+
+  for (let i = fxPool.length - 1; i >= 0; i--) {
+    const f = fxPool[i]; if (f === telegraph) continue;
+    f.life -= dt;
+    const u = Math.max(0, f.life / f.max);
+    f.mesh.material.opacity = u * 0.8;
+    if (f.kind === 'pulse') { const s = 1 + (1 - u) * f.maxR; f.g.scale.set(s, s, s); }
+    if (f.life <= 0) { scene.remove(f.g); f.mesh.geometry.dispose(); f.mesh.material.dispose(); fxPool.splice(i, 1); }
+  }
+  for (let i = bolts.length - 1; i >= 0; i--) {
+    const b = bolts[i];
+    b.life -= dt; b.m.position.addScaledVector(b.dir, ACT.bolt.speed * dt);
+    b.m.rotation.y = Math.atan2(b.dir.x, b.dir.z);
+    const bt = tileAt(b.m.position.x, b.m.position.z);
+    let gone = b.life <= 0 || !bt || bt.b || bt.h > b.m.position.y ||
+      MAP.trees.some(t => Math.hypot(t.x - b.m.position.x, t.z - b.m.position.z) < TREE_R + 0.1);
+    if (!gone && E.dead <= 0 && Math.hypot(b.m.position.x - E.pos.x, b.m.position.z - E.pos.z) < 0.5) {
+      hurtEnemy(ACT.bolt.dmg, b.m.position, ACT.bolt.kb); gone = true;
+    }
+    if (gone) removeBolt(i);
+  }
+
+  // --- camera
+  const tgt = (lockOn && E.dead <= 0) ? tmpV.lerpVectors(P.pos, E.pos, 0.36) : P.pos;
+  camTarget.lerp(tgt, Math.min(1, dt * TUNE.camFollow));
+  const cp = Math.cos(cfg.pitch), sp = Math.sin(cfg.pitch), D = TUNE.camDist;
+  camera.position.set(camTarget.x + cp * Math.sin(yawCurrent) * D, camTarget.y + sp * D + CHAR_H * 0.5,
+    camTarget.z + cp * Math.cos(yawCurrent) * D);
+  camera.lookAt(camTarget.x, camTarget.y + CHAR_H * 0.5, camTarget.z);
+  camera.updateMatrixWorld();
+
+  const ly = yawCurrent + 0.95;
+  sun.position.set(camTarget.x + Math.sin(ly) * 26, camTarget.y + 34, camTarget.z + Math.cos(ly) * 26);
+  sun.target.position.copy(camTarget);
+
+  // --- occluder punch-out uniforms: player's screen position and view depth
+  const ps = new THREE.Vector3(P.pos.x, P.pos.y + CHAR_H * 0.55, P.pos.z).project(camera);
+  CUT.uPScreen.value.set((ps.x * 0.5 + 0.5) * bufW, (ps.y * 0.5 + 0.5) * bufH);
+  CUT.uPY.value = P.pos.y;
+  CUT.uPViewZ.value = new THREE.Vector3(P.pos.x, P.pos.y + CHAR_H * 0.5, P.pos.z).applyMatrix4(camera.matrixWorldInverse).z;
+  CUT.uCutR.value = 1.25 * cfg.pxPerUnit;
+
+  renderer.render(scene, camera);
+
+  hudClock += dt;
+  if (hudClock > 0.1) {
+    hudClock = 0;
+    const charPx = CHAR_H * cfg.pxPerUnit * Math.cos(cfg.pitch), cell = Math.ceil(charPx / 8) * 8;
+    $('rChar').textContent = charPx.toFixed(0) + ' px tall';
+    $('rCell').textContent = cell + ' × ' + (cell + 16);
+    $('rSpd').textContent = spd.toFixed(2) + ' u/s' + (P.sprinting ? ' sprint' : '') + (P.air ? ' air' : '');
+    $('rTile').textContent = terr.name + (bush ? ' + bush' : '') + (P.guarding ? ' / guard' : '');
+    $('rLock').textContent = lockOn ? 'on' : 'off';
+    $('rAi').textContent = E.dead > 0 ? 'down' : E.state;
+    if (fpsAcc > 0) { $('rFps').textContent = (fpsN / fpsAcc).toFixed(0); fpsAcc = 0; fpsN = 0; }
+    $('fHp').style.width = (P.hp / P.maxHp * 100) + '%'; $('tHp').textContent = Math.ceil(P.hp);
+    $('fEhp').style.width = (E.hp / E.maxHp * 100) + '%'; $('tEhp').textContent = Math.ceil(E.hp);
+    $('fSt').style.width = (P.stamina * 100) + '%';
+    $('fSt').classList.toggle('tired', P.exhausted);
+    $('tSt').textContent = P.exhausted ? 'winded' : P.stamina > 0.99 ? 'full' : Math.round(P.stamina * 100) + '%';
+    const bar = (f, t, a) => {
+      const el = $(f); el.style.width = (a.t > 0 ? (1 - a.t / a.cd) * 100 : 100) + '%';
+      el.classList.toggle('ready', a.t <= 0); $(t).textContent = a.t > 0 ? a.t.toFixed(1) + 's' : 'ready';
+    };
+    bar('fL', 'tL', ACT.light); bar('fH', 'tH', ACT.heavy); bar('fI', 'tI', ACT.slam); bar('fO', 'tO', ACT.bolt);
+  }
+  requestAnimationFrame(frame);
+}
+
+layout(); renderControls(); renderBinds();
+// Cooldown labels come from ACT, so a damage retune cannot leave the HUD stale.
+for (const [k, id] of [['light', 'nL'], ['heavy', 'nH'], ['slam', 'nI'], ['bolt', 'nO']]) $(id).textContent = `${k} ${ACT[k].dmg} dmg`;
+// Console handle for debugging and tests. Read-mostly; the setters mirror the dev menu.
+window.__arena = {
+  P, E, MAP, CUT, ACT, TUNE, pending, bolts,
+  resetFight, spawnEnemy, startFlee, trigger, loadMap, proceduralArena,
+  setFreeze: v => { freezeAI = v; }, setPaintedSpawns: v => { usePaintedSpawns = v; },
+};
+$('mapMsg').textContent = loadMap(TEST_MAP_1 || proceduralArena(), TEST_MAP_1 ? 'Test map 1' : 'Arena');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

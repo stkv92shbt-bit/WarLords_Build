@@ -1,0 +1,202 @@
+{
+ "CommonTree_1": {
+  "kind": "tree",
+  "file": "CommonTree_1.gltf",
+  "height": 7.02,
+  "radius": 2.35,
+  "trunk": {
+   "x": 0.02,
+   "z": 0.072,
+   "r": 0.452
+  },
+  "leafFloor": 2.3466193675994873
+ },
+ "CommonTree_2": {
+  "kind": "tree",
+  "file": "CommonTree_2.gltf",
+  "height": 7.4,
+  "radius": 2.42,
+  "trunk": {
+   "x": -0.009,
+   "z": 0.083,
+   "r": 0.454
+  },
+  "leafFloor": 2.886406183242798
+ },
+ "CommonTree_3": {
+  "kind": "tree",
+  "file": "CommonTree_3.gltf",
+  "height": 9.18,
+  "radius": 2.18,
+  "trunk": {
+   "x": 0.002,
+   "z": 0.116,
+   "r": 0.455
+  },
+  "leafFloor": 2.5763165950775146
+ },
+ "CommonTree_4": {
+  "kind": "tree",
+  "file": "CommonTree_4.gltf",
+  "height": 9.2,
+  "radius": 2.08,
+  "trunk": {
+   "x": -0.11,
+   "z": 0.088,
+   "r": 0.459
+  },
+  "leafFloor": 5.8085174560546875
+ },
+ "CommonTree_5": {
+  "kind": "tree",
+  "file": "CommonTree_5.gltf",
+  "height": 6.76,
+  "radius": 2.16,
+  "trunk": {
+   "x": 0.056,
+   "z": 0.072,
+   "r": 0.407
+  },
+  "leafFloor": 2.356473684310913
+ },
+ "Pine_1": {
+  "kind": "tree",
+  "file": "Pine_1.gltf",
+  "height": 7.08,
+  "radius": 2.5,
+  "trunk": {
+   "x": -0.002,
+   "z": -0.639,
+   "r": 0.608
+  },
+  "leafFloor": 2.158754587173462
+ },
+ "Pine_2": {
+  "kind": "tree",
+  "file": "Pine_2.gltf",
+  "height": 7.14,
+  "radius": 2.89,
+  "trunk": {
+   "x": -0.002,
+   "z": -0.639,
+   "r": 0.608
+  },
+  "leafFloor": 1.1175905466079712
+ },
+ "Pine_3": {
+  "kind": "tree",
+  "file": "Pine_3.gltf",
+  "height": 7.16,
+  "radius": 2.29,
+  "trunk": {
+   "x": 0.155,
+   "z": -0.576,
+   "r": 0.604
+  },
+  "leafFloor": 3.187588691711426
+ },
+ "Pine_4": {
+  "kind": "tree",
+  "file": "Pine_4.gltf",
+  "height": 10.0,
+  "radius": 2.95,
+  "trunk": {
+   "x": -0.481,
+   "z": -1.068,
+   "r": 0.89
+  },
+  "leafFloor": 2.4392924308776855
+ },
+ "Pine_5": {
+  "kind": "tree",
+  "file": "Pine_5.gltf",
+  "height": 8.49,
+  "radius": 3.78,
+  "trunk": {
+   "x": 0.044,
+   "z": -0.128,
+   "r": 0.343
+  },
+  "leafFloor": 1.453586220741272
+ },
+ "TwistedTree_1": {
+  "kind": "tree",
+  "file": "TwistedTree_1.gltf",
+  "height": 16.52,
+  "radius": 11.34,
+  "trunk": {
+   "x": 0.227,
+   "z": -0.069,
+   "r": 1.132
+  },
+  "leafFloor": 2.4449024200439453
+ },
+ "DeadTree_2": {
+  "kind": "tree",
+  "file": "DeadTree_2.gltf",
+  "height": 11.15,
+  "radius": 4.4,
+  "trunk": {
+   "x": 0.151,
+   "z": 0.163,
+   "r": 0.535
+  },
+  "leafFloor": null
+ },
+ "Grass_Common_Short": {
+  "kind": "cover",
+  "file": "Grass_Common_Short.gltf",
+  "height": 1.31,
+  "radius": 0.48,
+  "trunk": null,
+  "leafFloor": null
+ },
+ "Grass_Wispy_Short": {
+  "kind": "cover",
+  "file": "Grass_Wispy_Short.gltf",
+  "height": 0.99,
+  "radius": 0.73,
+  "trunk": null,
+  "leafFloor": null
+ },
+ "Fern_1": {
+  "kind": "cover",
+  "file": "Fern_1.gltf",
+  "height": 2.44,
+  "radius": 4.63,
+  "trunk": null,
+  "leafFloor": -0.2474701851606369
+ },
+ "Bush_Common": {
+  "kind": "cover",
+  "file": "Bush_Common.gltf",
+  "height": 1.35,
+  "radius": 0.99,
+  "trunk": null,
+  "leafFloor": -0.234694704413414
+ },
+ "Flower_3_Group": {
+  "kind": "cover",
+  "file": "Flower_3_Group.gltf",
+  "height": 2.02,
+  "radius": 0.87,
+  "trunk": null,
+  "leafFloor": -0.03458359092473984
+ },
+ "Clover_1": {
+  "kind": "cover",
+  "file": "Clover_1.gltf",
+  "height": 1.13,
+  "radius": 0.5,
+  "trunk": null,
+  "leafFloor": -0.012792191468179226
+ },
+ "Plant_1": {
+  "kind": "cover",
+  "file": "Plant_1.gltf",
+  "height": 0.98,
+  "radius": 0.76,
+  "trunk": null,
+  "leafFloor": -0.0350240021944046
+ }
+}
