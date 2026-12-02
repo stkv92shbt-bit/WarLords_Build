@@ -960,7 +960,7 @@ function renderControls() {
 const TABS = ['Camera', 'Movement', 'Combat', 'Enemies', 'World', 'Time', 'Controls'];
 let tab = 'Camera';
 function setPaused(v) {
-  paused = v; listening = null;
+  paused = v; listening = null; mouse.dx = 0; mouse.dy = 0; mouse.wheel = 0; mouse.orbiting = false;   // no stored drag on resume
   $('pause').classList.toggle('on', v);
   if (v) { down.clear(); renderTab(); }
 }
@@ -1054,7 +1054,7 @@ function renderTab() {
         ${toggle('Ground cover', () => WORLD.cover, v => { WORLD.cover = v; coverMeshes.forEach(m => m.visible = v); })}</div>
       </div><div>
       <h3>Maps</h3>
-      <div class="g2">${button('Test arena', () => { loadMap(testMap()).then(m => $('mapMsg').textContent = m); })}${button('Copy map JSON', copyMap)}</div>
+      <div class="g2">${button('Test arena', () => { loadMap(testMap()).then(m => { $('mapMsg').textContent = m; }).catch(err => { $('mapMsg').textContent = 'could not load: ' + err.message; }); })}${button('Copy map JSON', copyMap)}</div>
       <input type="file" id="mFile" accept=".json,application/json" style="width:100%;font:inherit;font-size:10px;color:#8e9ab0">
       <textarea id="mPaste" spellcheck="false" placeholder="Paste a version 5 map here, then Load"></textarea>
       <div class="g2" style="margin-top:5px">${button('Load pasted map', () => tryLoad($('mPaste').value))}</div>

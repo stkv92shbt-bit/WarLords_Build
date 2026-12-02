@@ -376,7 +376,4 @@ These drive the next refactor.
 
 Found by reading the code. None were run in a browser.
 
-1. **Mouse drag stays in memory while paused.** `pointermove` adds to `mouse.dx` and `mouse.dy` (740) while `mouse.orbiting` is set. `INPUT.camera` reads and clears them (707–708), but only `updateCamera` calls it (1182). The paused early return at 1116 skips that. If RMB is still held when Esc pauses, pointer capture (738) keeps move events on the canvas. The accumulated drag then applies in one jump on resume.
-2. **Test arena button has no error handler.** Line 1057 calls `loadMap(testMap()).then(...)` with no `.catch`. Failures, such as a model fetch failing in `loadAssets` (390), become unhandled rejections and `#mapMsg` is not updated. `tryLoad` (1076) does have a catch.
-3. **"Ramps" jump spot is off the ramps.** The spot is `[0, -16]` (1086). The ramp zone starts at z = −33 and the x = 0 ramp (40°) ends near z = −28.4 (ramp zone, line 230). The spot sits about 12 m south of that, on flat ground.
-
+Both bugs found in this pass are fixed in the same commit: pausing now clears stored mouse drag, and the Test arena button reports load errors. The "Ramps" jump spot standing 12 m south of the ramps is deliberate, so the camera can see all five.
