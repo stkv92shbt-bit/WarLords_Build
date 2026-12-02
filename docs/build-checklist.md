@@ -1,8 +1,8 @@
 # WarLord — Build Checklist
 
-*Living document. Updated as work lands. Last updated 2 December 2026, after arena v5.*
+*Living document. Updated as work lands. Last updated 2 December 2026, after arena v6.*
 
-Companion to the v5 Plan (decisions, spawn director, build order), the Design Overview (pre-v5 reasoning, due a rewrite) and the Roadmap. This doc holds the running order of work and what state each item is in.
+Companion to the v5 Plan (decisions, spawn director, build order), the Design Overview (what is locked) and the Roadmap. This doc holds the running order of work and what state each item is in.
 
 ---
 
@@ -44,11 +44,11 @@ Each item carries a **cost** tag — *small* is under an hour, *medium* is a ses
 
 | Build | Version | Where |
 |---|---|---|
-| Arena | v5 | https://stkv92shbt-bit.github.io/WarLords_Build/ |
+| Arena | v6 | https://stkv92shbt-bit.github.io/WarLords_Build/ |
 | Source | `main` | https://github.com/stkv92shbt-bit/WarLords_Build |
 | Arena v4.1, hex painter | Archived | `archive/` in the repo |
 
-Every release: run `tests/verify_v5.py`, commit, push. GitHub Pages serves `main` within a minute or two.
+Every release: run `tests/verify.py`, commit, push. GitHub Pages serves `main` within a minute or two.
 
 ---
 
@@ -90,12 +90,33 @@ Every release: run `tests/verify_v5.py`, commit, push. GitHub Pages serves `main
 
 ## Step three: characters
 
-- [ ] **Download the first Universal Animation Library (free Standard)**. Library 2 has no idle, walk, run, jump or death — *you*
-- [ ] **Base character** replaces the capsule, using the shared 65-bone skeleton — *medium, critical: actor and character kept separate*
-- [ ] **Animation state machine**: idle, walk, run, sprint, jump, guard, hit, death — *medium, critical*
-- [ ] **Attacks timed by clips**: Sword Regular A&ndash;C for the light chain, Sword Heavy Combo, Sword Block — *medium, volatile: every attack number moves*
-- [ ] **Speeds matched to clips** so feet do not slide — *small, volatile*
-- [ ] **First enemy look**: Zombie Walk and Zombie Scratch on the second base character — *small, volatile*
+- [x] **Base characters** replace the capsules: hero and enemy, sharing one 65-bone skeleton. Actor (simulation) and character (model, animation, sword) are separate objects — *v6, critical*
+- [x] **Locomotion blend**: idle, walk, jog, sprint by speed. Each clip plays at your speed divided by the speed it was animated at (0.97, 5.36, 8.25 m/s, measured), so feet stay planted at any tuning — *v6*
+- [x] **Air and landing**: jump loop while airborne; a short crouch after a drop of more than 0.6 m — *v6*
+- [x] **Guard** holds the block pose; **hit**, **knockback** and **death** reactions on both sides — *v6*
+- [x] **Hybrid root motion**: attack clips play in place and the body moves by each clip's measured root travel, pushed through collision — *v6, critical*
+- [x] **Hits at the clip's hit frame**, measured as peak sword-hand speed — *v6*
+- [x] **Attack set** — *v6, volatile*
+
+| Input | Clip | Hit at | Lunge |
+|---|---|---|---|
+| Light, first | Sword Regular A | 0.22 s | 0.82 m |
+| Light, second | Sword Regular B | 0.23 s | none |
+| Heavy | Sword Attack | 0.35 s | 1.5 m |
+| Slam | Sword Regular C | 0.65 s | 1.56 m |
+| Bolt | Spell Simple Shoot | 0.15 s | none |
+| Enemy swing | Sword Attack, slowed so its hit lands as the telegraph ends | 0.5 s | 1.5 m |
+
+- [x] **Light chain** A, B, A with buffered presses — *v6*
+- [x] **Hip drop** on slopes: the body lowers to the downhill foot — *v6*
+- [x] **Procedural sword** on the hand: steel for you, dark red-edged for enemies — *v6, volatile*
+- [x] **Silhouette** through trees, masked so it never paints over your own body — *v6*
+- [x] **Attack speed** and **lunge strength** sliders in the Combat tab — *v6*
+- [ ] **Dodge roll** on its own key, using the Roll clip (5 m of root motion) — *small*
+- [ ] **Sword Dash** as a gap closer — *small*
+- [ ] **Recovery clips** (A Rec, B Rec) when a chain ends, if the snap back to idle feels abrupt — *small*
+- [ ] **Foot IK** — *medium, after the clips settle*
+- [ ] **Clothing and armour**; the free base characters wear bodysuits — *needs assets*
 
 ---
 
@@ -155,10 +176,11 @@ Full rules in the v5 Plan, section six.
 
 ## Known limits
 
-- **Still one enemy**, still capsules. Characters and many actors are steps three and three and a half.
+- **Still one enemy.** Many actors is step three and a half.
 - **Interim spawn rule**: 10&ndash;16 m away, out of view where possible. The director replaces it.
 - **The enemy has no pathfinding.** It steers straight and slides along trunks and cliffs.
-- **Attack numbers are a straight conversion** from the hex build, about 1.4&times;. They get re-timed to clips.
+- **Damage, range and arc numbers** are still the hex build's, converted to metres. Timing and lunges now come from the clips.
+- **Placeholder look**: bodysuit base characters and a box-and-cone sword.
 - **Logs have no collider.** You walk through them.
 - **The 40&deg; ramp is a boundary case** at the default 40&deg; limit; it climbs.
 - **Software rendering runs 20&ndash;26 fps** in the test harness with trees. Real hardware should be far higher; worth checking on the MacBook Air.
@@ -171,8 +193,6 @@ Full rules in the v5 Plan, section six.
 | Item | Needs | Blocks |
 |---|---|---|
 | Height map image | Your image | The next test map |
-| Universal Animation Library 1 | You to download the free Standard pack | Step three |
-| Design Overview rewrite | Nothing; due once v5 settles | Nothing |
 
 ---
 
@@ -182,8 +202,8 @@ Each build, test and publish cycle costs roughly the same whether it carries one
 
 - **Targeted patches beat rewrites.** v5 was a deliberate rewrite because the world model changed. Most rounds should be patches.
 - **Commit before and after every build**, and push. The repo is the rollback.
-- **Run `tests/verify_v5.py` after every build.** Add a check for each bug fixed.
-- **Screenshots when visual correctness is in doubt.** In v5 they caught black grass, rock colour bleeding onto flat ground, and the camera facing away from the ramps.
+- **Run `tests/verify.py` after every build.** Add a check for each bug fixed.
+- **Screenshots when visual correctness is in doubt.** In v5 they caught black grass, rock colour bleeding onto flat ground, and the camera facing away from the ramps; in v6, the silhouette painting over the hero's own body and a red bush.
 - **Haiku for tight-spec work**: code maps, test scaffolds, asset conversion scripts.
 - **Asset prep is scripted** in `tools/`: texture shrinking and trunk measurement for the MegaKit; FBX to metre-scale GLB for the second pack.
 
@@ -208,14 +228,15 @@ Each build, test and publish cycle costs roughly the same whether it carries one
 
 ## Appendix D: Asset stack
 
-All CC0 by Quaternius. Total shipped: about 6 MB.
+All CC0 by Quaternius. Total shipped: about 9 MB. Finger and scale tracks are stripped from the clips (1.4 MB).
 
 | Pack | Used | Left out |
 |---|---|---|
 | Stylized Nature MegaKit (free) | Trees, ground cover; textures shrunk to 512 px, normal maps dropped | Twisted and dead trees beyond one each, pebbles, path rocks |
 | Ultimate Nature pack (FBX) | Rocks, mossy rocks, logs, stumps, converted to GLB at metre scale | Its trees, bushes and grass clash with the MegaKit; autumn, snow, cactus, palm, lilypad off-theme; corn and wheat kept for farm fields |
-| Universal Base Characters (free) | Not yet; two bodysuit base characters | &mdash; |
-| Universal Animation Library 2 (free) | Not yet; sword combos, block, dash, knockback, zombie clips | No locomotion: needs Library 1 |
+| Universal Base Characters (free) | Hero (male) and enemy (female); base colour shrunk to 512 px, normal and roughness maps dropped | Hairstyles |
+| Universal Animation Library 1 (free) | Idle, walk, jog, sprint, jump, death, hits, roll, sword attack, spell cast | Pistol, sitting, swimming, driving, dancing |
+| Universal Animation Library 2 (free) | Sword combos, block, dash, knockback | Farming, parkour, zombie and shield clips for now |
 | Medieval Village MegaKit (free) | Not yet; 176 modular building pieces | &mdash; |
 
 ---
@@ -225,7 +246,7 @@ All CC0 by Quaternius. Total shipped: about 6 MB.
 | Tool | Status | Use it for |
 |---|---|---|
 | GitHub repo and Pages | Live | History, diffs, rollback, the public build |
-| `tests/verify_v5.py` | Twenty checks | Slopes, cliffs, trunks, camera clamp, lock-on zoom, fading, pixel filter, map version |
+| `tests/verify.py` | Thirty checks | Slopes, cliffs, trunks, camera, fading, map version; v6 adds hit timing, lunge distance, chaining, enemy hits landing, jog rate, guard, hip drop, death |
 | Haiku subagent | In use | Code map, scaffolds |
 | parallax-threejs plugin | Added | Rendering and shader debugging, parameter sweeps |
 | code-review-harness | Not added | An independent run-the-code review, in a fresh session, before step three and a half |
