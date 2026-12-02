@@ -126,12 +126,12 @@ try { THREE = await import('three'); ({ GLTFLoader } = await import('three/addon
 catch (e) { document.getElementById('err').style.display = 'grid'; throw e; }
 
 /* =========================================================================
-   WARLORD — ARENA v6: characters and clip-timed attacks on top of v5.
+   WARLORD — ARENA v7: many enemies, a pacing director, roll and dash.
    Metres throughout. Heightfield terrain with a maximum walkable slope;
    anything steeper is a cliff. Perspective camera with lazy follow, free
    orbit, zoom, and lock-on that widens to keep both fighters in frame.
    Quaternius trees with canopies that dither out between camera and player.
-   Still one enemy: the many-actor refactor and the spawn director follow.
+   Enemies share attack tokens; a Left 4 Dead-style director paces spawns.
    ========================================================================= */
 
 const $ = id => document.getElementById(id);

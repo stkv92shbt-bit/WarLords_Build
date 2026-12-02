@@ -123,7 +123,7 @@ Every release: run `tests/verify.py`, commit, push. GitHub Pages serves `main` w
 
 ## Step three and a half: many actors
 
-Everything after depends on this. The code map's single-actor list is the work list.
+Everything after depends on this. Done in v7.
 
 - [x] **Enemy list and character pool**: enemies spawn from pre-warmed models and return to the pool 2.6 s after death — *v7, critical*. Allies (a list for your side) wait for the squad phase
 - [x] One telegraph per enemy — *v7*
@@ -219,7 +219,7 @@ Each build, test and publish cycle costs roughly the same whether it carries one
 | Use | Status |
 |---|---|
 | Enemy strafe direction | Built |
-| Mob direction in the director | Step four |
+| Mob direction in the director | Not used: mobs pick a side by the 75% behind-camera rule |
 | Boss pool, three from seven | Later |
 | Chunk selection in procedural generation | Later, highest value |
 
@@ -251,7 +251,7 @@ All CC0 by Quaternius. Total shipped: about 9 MB. Finger and scale tracks are st
 | Tool | Status | Use it for |
 |---|---|---|
 | GitHub repo and Pages | Live | History, diffs, rollback, the public build |
-| `tests/verify.py` | Thirty checks | Slopes, cliffs, trunks, camera, fading, map version; v6 adds hit timing, lunge distance, chaining, enemy hits landing, jog rate, guard, hip drop, death |
+| `tests/verify.py` | Forty-four checks | Slopes, cliffs, trunks, camera, fading, map version; v6 adds hit timing, lunge distance, chaining, enemy hits landing, jog rate, guard, hip drop, death; v7 adds roll i-frames and distance, dash, lock picking and switching, separation, attack tokens, spawn placement, mob and overrun size, pity timer, director states |
 | Haiku subagent | In use | Code map, scaffolds |
 | parallax-threejs plugin | Added | Rendering and shader debugging, parameter sweeps |
-| code-review-harness | Not added | An independent run-the-code review, in a fresh session, before step three and a half |
+| code-review-harness | Not added | An independent run-the-code review, in a fresh session, before the next large step |
