@@ -1,5 +1,5 @@
-"""Headless checks for Arena v5. Playwright + Chrome; Three.js is routed from a local npm copy.
-Usage: python3 -I tests/verify_v5.py <repo dir> <three package dir (the npm package root)>
+"""Headless checks for the WarLord arena (v6). Playwright + Chrome; Three.js is routed from a local npm copy.
+Usage: python3 -I tests/verify.py <repo dir> <three package dir (the npm package root)>
 """
 import sys, json, threading, http.server, functools
 from playwright.sync_api import sync_playwright
@@ -101,6 +101,63 @@ with sync_playwright() as p:
     # Map format: anything but version 5 is refused with a clear message.
     r = pg.evaluate('''() => __arena.loadMap({ version: 2, tiles: [] }).then(() => 'loaded').catch(e => e.message)''')
     check('old map versions are refused', 'version 2' in r, r)
+
+    # ---------- v6: characters and clip-timed attacks ----------
+    SETUP = """(d) => { const A = __arena; A.setFreeze(true); A.resetFight(); A.jumpTo('Start');
+      const f = 0; A.P.facing = f; A.E.dead = 0; A.E.hp = A.E.maxHp; A.E.state = 'approach';
+      A.E.pos.set(A.P.pos.x + Math.sin(f) * d, A.P.pos.y, A.P.pos.z + Math.cos(f) * d); return 0; }"""
+    r = pg.evaluate('() => ({ bones: __arena.P.char.model.getObjectByName("hand_r") !== undefined, clips: Object.keys(__arena.CLIPMETA()).length })')
+    check('characters and clips loaded', r['bones'] and r['clips'] >= 20, json.dumps(r))
+
+    pg.evaluate(SETUP, 1.6)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena, hp0 = A.E.hp; A.trigger('light');
+      const hitAt = A.P.move.hitAt; setTimeout(() => { const early = A.E.hp; setTimeout(() => res({ hitAt, early, after: A.E.hp, hp0 }), (hitAt + 0.12) * 1000 - Math.max(0, hitAt - 0.08) * 1000); }, Math.max(0, hitAt - 0.08) * 1000); })""")
+    check('light attack lands at the clip hit frame, not before', r['early'] == r['hp0'] and r['after'] == r['hp0'] - 7, json.dumps(r))
+
+    pg.evaluate(SETUP, 12)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena, z0 = A.P.pos.z; A.trigger('light');
+      setTimeout(() => res({ moved: +(A.P.pos.z - z0).toFixed(2) }), 700); })""")
+    check('light attack lunges by its root motion (about 0.8 m)', 0.55 < r['moved'] < 1.05, json.dumps(r))
+
+    pg.evaluate(SETUP, 12)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena; A.trigger('light'); setTimeout(() => A.trigger('light'), 60);
+      setTimeout(() => res({ clip: A.P.move && A.P.move.clip }), 330); })""")
+    check('a second light press chains into swing B', r['clip'] == 'Sword_Regular_B', json.dumps(r))
+
+    pg.evaluate(SETUP, 1.8)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena, hp0 = A.E.hp; A.trigger('heavy');
+      setTimeout(() => res({ dmg: hp0 - A.E.hp, anim: A.E.char.oneName }), 600); })""")
+    check('heavy attack deals 22 and knocks the enemy back', r['dmg'] == 22 and r['anim'] == 'Hit_Knockback', json.dumps(r))
+
+    pg.evaluate(SETUP, 1.8)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena; A.E.hp = 5; A.trigger('heavy');
+      setTimeout(() => res({ dead: A.E.dead > 0, anim: A.E.char.oneName }), 600); })""")
+    check('enemy death plays its death clip', r['dead'] and r['anim'] == 'Death01', json.dumps(r))
+
+    # The enemy still lands hits on a player who stands still (the old whiff bug).
+    pg.evaluate(SETUP, 5)
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena, hp0 = A.P.hp; A.setFreeze(false);
+      setTimeout(() => { A.setFreeze(true); res({ taken: hp0 - A.P.hp }); }, 8000); })""")
+    check('enemy lands hits on a stationary player', r['taken'] >= 12, json.dumps(r))
+
+    # Real keyboard input: jogging plays the jog clip slowed to match 4.5 m/s, so feet stay planted.
+    pg.evaluate(SETUP, 30)
+    pg.mouse.click(640, 380); pg.keyboard.down('KeyW'); pg.wait_for_timeout(1500)
+    r = pg.evaluate("() => { const c = __arena.P.char; return { speed: +Math.hypot(__arena.P.vel.x, __arena.P.vel.z).toFixed(2), rate: +c.loco.jog.timeScale.toFixed(2), w: +c.loco.jog.getEffectiveWeight().toFixed(2) }; }")
+    pg.keyboard.up('KeyW')
+    check('jog clip plays at speed / 5.36 m/s', abs(r['rate'] - r['speed'] / 5.36) < 0.03 and r['w'] > 0.6, json.dumps(r))
+
+    pg.wait_for_timeout(600)
+    pg.keyboard.down('KeyL'); pg.wait_for_timeout(700)
+    r = pg.evaluate("() => ({ anim: __arena.P.char.oneName, held: __arena.P.char.one && __arena.P.char.one.paused })")
+    pg.keyboard.up('KeyL')
+    check('guard holds the block pose', r['anim'] == 'Sword_Block' and r['held'], json.dumps(r))
+
+    # Hip drop: standing across a 30 degree ramp, the body lowers to the downhill foot.
+    r = pg.evaluate("""() => new Promise(res => { const A = __arena; A.resetFight(); A.setFreeze(true);
+      const x = -12, z = -31; A.P.pos.set(x, A.heightAt(x, z), z); A.P.vel.set(0, 0, 0); A.P.air = false; A.P.facing = Math.PI / 2;
+      setTimeout(() => res({ drop: +A.P.char.hipDrop.toFixed(3), slope: +(A.ground(x, z).slope * 180 / Math.PI).toFixed(1) }), 800); })""")
+    check('hip drops on a slope', r['drop'] < -0.03, json.dumps(r))
 
     pg.evaluate("() => { __arena.setFreeze(false); __arena.resetFight(); }")
     pg.wait_for_timeout(2000)

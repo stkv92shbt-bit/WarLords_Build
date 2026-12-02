@@ -1,0 +1,79 @@
+<!DOCTYPE html><html><body>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+// Packs characters and animation clips for the web build.
+//  - characters: base colour shrunk to 512 px, normal and roughness maps dropped, no animations
+//  - clips: one armature, no mesh, only the clips the game uses (in-place versions)
+//  - meta: per clip duration, hit time (peak right-hand speed), and root-motion travel curve
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+const loader = new GLTFLoader(), ex = new GLTFExporter();
+const b64 = buf => { const u8 = new Uint8Array(buf); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+function shrink(tex, size) {
+  if (!tex?.image) return tex;
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  cv.getContext('2d').drawImage(tex.image, 0, 0, size, size);
+  const t = new THREE.CanvasTexture(cv); t.flipY = tex.flipY; t.colorSpace = tex.colorSpace; t.wrapS = tex.wrapS; t.wrapT = tex.wrapT;
+  t.userData.mimeType = 'image/jpeg'; return t;
+}
+window.packCharacter = async (url) => {
+  const g = await loader.loadAsync(url);
+  g.scene.traverse(m => {
+    if (!m.isMesh) return;
+    const src = m.material;
+    m.material = new THREE.MeshStandardMaterial({ name: src.name, map: shrink(src.map, src.name.includes('Eye') ? 128 : 512),
+      color: src.color, roughness: 0.85, metalness: 0, side: src.side });
+  });
+  return b64(await ex.parseAsync(g.scene, { binary: true, animations: [] }));
+};
+window.packClips = async (lists) => {
+  let armature = null; const clips = [];
+  for (const [url, names] of lists) {
+    const g = await loader.loadAsync(url);
+    if (!armature) armature = g.scene;
+    for (const n of names) {
+      const c = g.animations.find(a => a.name === n); if (!c) throw new Error('missing clip ' + n);
+      // In-place clips: drop root translation so code (or measured root motion) moves the actor.
+      // Fingers and scale add size without showing at this camera distance.
+      c.tracks = c.tracks.filter(t => t.name !== 'root.position' && !t.name.endsWith('.scale') &&
+        !/^(index|middle|pinky|ring|thumb)_|_leaf/.test(t.name));
+      clips.push(c);
+    }
+  }
+  // Keep only the bones; the game's characters supply the skin.
+  const meshes = []; armature.traverse(o => { if (o.isMesh) meshes.push(o); });
+  meshes.forEach(m => m.parent.remove(m));
+  const out = await ex.parseAsync(armature, { binary: true, animations: clips });
+  return { glb: b64(out), names: clips.map(c => c.name) };
+};
+// Duration, hit time from peak right-hand speed, and root travel curve from the _RM file.
+window.measure = async (url, rmUrl, names) => {
+  const g = await loader.loadAsync(url), rm = await loader.loadAsync(rmUrl);
+  const root = g.scene; const mixer = new THREE.AnimationMixer(root);
+  const hand = root.getObjectByName('hand_r'), base = root.getObjectByName('root');
+  const res = {};
+  for (const n of names) {
+    const clip = g.animations.find(a => a.name === n); if (!clip) continue;
+    mixer.stopAllAction(); const act = mixer.clipAction(clip); act.reset().play();
+    let prev = null, peak = 0, peakT = 0; const fps = 60, steps = Math.round(clip.duration * fps);
+    for (let i = 0; i <= steps; i++) {
+      mixer.setTime(i / fps); root.updateMatrixWorld(true);
+      const p = new THREE.Vector3(); hand.getWorldPosition(p);
+      if (prev) { const s = p.distanceTo(prev) * fps; if (s > peak) { peak = s; peakT = i / fps; } }
+      prev = p;
+    }
+    // Root motion: forward (z) displacement sampled at 30 fps.
+    const rc = rm.animations.find(a => a.name === n), curve = [];
+    const tr = rc?.tracks.find(t => t.name === 'root.position');
+    if (tr) {
+      const interp = tr.createInterpolant();
+      const z0 = interp.evaluate(0)[2];
+      for (let i = 0; i <= Math.round(clip.duration * 30); i++) curve.push(+(interp.evaluate(Math.min(i / 30, clip.duration))[2] - z0).toFixed(3));
+    }
+    res[n] = { duration: +clip.duration.toFixed(3), hitTime: +peakT.toFixed(3), handPeak: +peak.toFixed(2), rm: curve.some(v => v !== 0) ? curve : null };
+  }
+  return res;
+};
+window.ready = true;
+</script></body></html>

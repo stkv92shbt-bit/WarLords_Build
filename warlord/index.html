@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WarLord — Arena v5</title>
+<title>WarLord — Arena v6</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -125,7 +125,7 @@ try { THREE = await import('three'); ({ GLTFLoader } = await import('three/addon
 catch (e) { document.getElementById('err').style.display = 'grid'; throw e; }
 
 /* =========================================================================
-   WARLORD — ARENA v5
+   WARLORD — ARENA v6: characters and clip-timed attacks on top of v5.
    Metres throughout. Heightfield terrain with a maximum walkable slope;
    anything steeper is a cliff. Perspective camera with lazy follow, free
    orbit, zoom, and lock-on that widens to keep both fighters in frame.
@@ -144,6 +144,7 @@ const TUNE = {
   sprintDrain: 0.22, guardDrain: 0.42, staminaRefill: 0.3, windedUntil: 0.2,
   gravity: 19, jumpApex: 0.9,                                  // metres above take-off
   maxSlopeDeg: 40,                                             // steeper than this is a cliff
+  attackRate: 1, rootMotion: 1,                                // clip playback and lunge strength for attacks
 };
 const CAM = {
   fov: 32, pitchDefault: 39, pitchMin: 25, pitchMax: 75,
@@ -283,7 +284,7 @@ function parseMap(d) {
 
 /* ---------- renderer, scene, lights -------------------------------------- */
 const canvas = $('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: true });   // stencil: the player silhouette needs it
 renderer.setPixelRatio(1);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xa9c2db);
@@ -375,7 +376,7 @@ async function loadModel(name, url, meta, onDone) {
     const material = m.material.clone();
     material.metalness = 0; if (material.roughness !== undefined) material.roughness = 1;
     // The kit's grass stores a shading mask in its vertex colours, meant for its own shader; drop it here.
-    if (/Grass/.test(material.name)) { material.vertexColors = false; material.side = THREE.DoubleSide; }
+    if (/Grass/.test(material.name) || name === 'Bush_Common') { material.vertexColors = false; material.side = THREE.DoubleSide; }
     parts.push({ geometry, material, leaf: /Leaves|Leaf/.test(material.name) });
   });
   onDone?.();
@@ -508,31 +509,128 @@ async function loadMap(data) {
 }
 let coverMeshes = [];
 
-/* ---------- actors --------------------------------------------------------- */
-function makeActor(colorHex, silhouette) {
-  const g = new THREE.Group();
-  const rad = 0.3, len = CHAR_H - rad * 2;
-  const mat = new THREE.MeshLambertMaterial({ color: colorHex });
-  const geo = new THREE.CapsuleGeometry(rad, len, 6, 12);
-  const body = new THREE.Mesh(geo, mat); body.position.y = CHAR_H / 2; g.add(body);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.45, 4), new THREE.MeshLambertMaterial({ color: 0xffd166 }));
-  nose.rotation.x = Math.PI / 2; nose.position.set(0, 1.2, 0.42); g.add(nose);
-  if (silhouette) {             // visible through trunks and anything else in the way
-    const ghost = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff9a9a, transparent: true, opacity: 0.4, depthFunc: THREE.GreaterDepth, depthWrite: false }));
-    ghost.position.y = CHAR_H / 2; ghost.renderOrder = 10; g.add(ghost);
-  }
-  const sh = new THREE.Mesh(new THREE.CircleGeometry(0.42, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false }));
-  scene.add(sh); scene.add(g);
-  return { g, mat, shadow: sh, base: new THREE.Color(colorHex) };
+/* ---------- characters ----------------------------------------------------
+   The actor (P, E: position, velocity, health, AI) and the character (model,
+   animation, sword) are separate, so squads and crowds later only add more
+   characters. Clips come from the Universal Animation Libraries; both share
+   the base characters' 65-bone skeleton, so they bind by bone name.
+   ------------------------------------------------------------------------ */
+let SkeletonUtils = null, CLIPS = {}, CLIPMETA = {}, CHAR_SRC = {};
+async function loadCharacters() {
+  SkeletonUtils = await import('three/addons/utils/SkeletonUtils.js');
+  const [hero, enemy, clips, meta] = await Promise.all([
+    gltfLoader.loadAsync('assets/characters/hero.glb'), gltfLoader.loadAsync('assets/characters/enemy.glb'),
+    gltfLoader.loadAsync('assets/anim/clips.glb'), fetch('assets/anim/clips.json').then(r => r.json())]);
+  CHAR_SRC = { hero: hero.scene, enemy: enemy.scene };
+  for (const c of clips.animations) CLIPS[c.name] = c;
+  CLIPMETA = meta;
 }
-const playerArt = makeActor(0xcf4f52, true), enemyArt = makeActor(0x8b93a4, false);
+const LOCO = { idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop' };
+const CLIP_SPEED = { walk: 0.97, jog: 5.36, sprint: 8.25 };      // m/s each clip covers, measured from root motion
+function makeSword(tone = 0xc9ced6) {
+  const g = new THREE.Group(), steel = new THREE.MeshStandardMaterial({ color: tone, metalness: 0.5, roughness: 0.35, emissive: tone === 0xc9ced6 ? 0 : 0x5a0a0a });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.8 });
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.012, 0.86), steel); blade.position.z = 0.53;
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.039, 0.12, 4).rotateX(Math.PI / 2).rotateZ(Math.PI / 4), steel); tip.scale.y = 0.22; tip.position.z = 1.02;
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 0.035), dark); guard.position.z = 0.09;
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.17, 6).rotateX(Math.PI / 2), dark); grip.position.z = 0.0;
+  g.add(blade, tip, guard, grip); return g;
+}
+// Silhouette: drawn only where the character is hidden by something else. The character marks its
+// visible pixels in the stencil buffer, so its own arms never paint the silhouette over its body.
+const GHOST = new THREE.MeshBasicMaterial({ color: 0xff9a9a, transparent: true, opacity: 0.4, depthFunc: THREE.GreaterDepth, depthWrite: false,
+  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.KeepStencilOp });
+class Character {
+  constructor(kind, blade, silhouette) {
+    this.root = new THREE.Group(); this.model = SkeletonUtils.clone(CHAR_SRC[kind]); this.root.add(this.model); scene.add(this.root);
+    this.mats = []; const skinned = [];
+    this.model.traverse(o => {
+      if (!o.isMesh) return;
+      o.material = o.material.clone(); o.frustumCulled = false;
+      o.material.emissive = new THREE.Color(0); this.mats.push(o.material);
+      if (silhouette) Object.assign(o.material, { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+      if (o.isSkinnedMesh) skinned.push(o);
+    });
+    if (silhouette) for (const m of skinned) {   // visible through trunks and anything else in the way
+      const g = new THREE.SkinnedMesh(m.geometry, GHOST); g.bind(m.skeleton, m.bindMatrix); g.renderOrder = 10; g.frustumCulled = false; m.parent.add(g);
+    }
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.loco = {};
+    for (const [k, n] of Object.entries(LOCO)) { const a = this.mixer.clipAction(CLIPS[n]); a.play(); a.setEffectiveWeight(k === 'idle' ? 1 : 0); this.loco[k] = a; }
+    this.airAct = this.mixer.clipAction(CLIPS.Jump_Loop); this.airAct.play(); this.airAct.setEffectiveWeight(0);
+    this.one = null; this.oneName = null; this.airW = 0; this.hipDrop = 0;
+    this.hand = this.model.getObjectByName('hand_r'); this.footL = this.model.getObjectByName('foot_l'); this.footR = this.model.getObjectByName('foot_r');
+    this.sword = makeSword(blade); this.hand.add(this.sword);
+    this.model.updateMatrixWorld(true); const ws = new THREE.Vector3(); this.hand.getWorldScale(ws); this.sword.scale.setScalar(1 / ws.x);
+    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false }));
+    scene.add(this.shadow);
+  }
+  // A one-shot clip over locomotion. o: { rate, from, hold (pause at clip time), stopAt (fade out at clip time), keep (stay on last frame), fade }
+  play(name, o = {}) {
+    const clip = CLIPS[name]; if (!clip) return;
+    const fade = o.fade ?? 0.08;
+    if (this.one && this.oneName !== name) this.one.fadeOut(fade);
+    const a = this.mixer.clipAction(clip);
+    a.reset(); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.timeScale = o.rate ?? 1; a.paused = false;
+    if (o.from) a.time = o.from;
+    a.setEffectiveWeight(1); a.fadeIn(fade); a.play();
+    this.one = a; this.oneName = name; this.opt = o;
+  }
+  stop(fade = 0.18) { if (this.one) { this.one.fadeOut(fade); this.one = null; this.oneName = null; } }
+  reset() { this.mixer.stopAllAction(); for (const a of Object.values(this.loco)) a.play(); this.airAct.play(); this.one = null; this.oneName = null; this.hipDrop = 0; }
+  update(dt, a, speed) {
+    const o = this.opt || {};
+    if (this.one) {
+      const dur = this.one.getClip().duration;
+      if (o.hold != null && this.one.time >= o.hold) this.one.paused = true;
+      else if (o.stopAt != null && this.one.time >= o.stopAt) this.stop(0.15);
+      else if (!o.keep && o.hold == null && this.one.time >= dur - 1e-3) this.stop(0.2);
+    }
+    const oneW = this.one ? Math.min(1, this.one.getEffectiveWeight()) : 0;
+    this.airW += ((a.air ? 1 : 0) - this.airW) * Math.min(1, dt * 10);
+    const rest = Math.max(0, 1 - oneW), free = rest * (1 - this.airW);
+    this.airAct.setEffectiveWeight(rest * this.airW);
+    // Locomotion: blend idle, walk, jog, sprint by speed; play each at the rate that keeps feet planted.
+    const jog = TUNE.jog, spr = TUNE.jog * TUNE.sprintMult, k = [0, 1.3, jog, spr], w = [0, 0, 0, 0];
+    if (speed <= k[0]) w[0] = 1;
+    else if (speed >= k[3]) w[3] = 1;
+    else for (let i = 0; i < 3; i++) if (speed >= k[i] && speed <= k[i + 1]) { const f = (speed - k[i]) / (k[i + 1] - k[i]); w[i] = 1 - f; w[i + 1] = f; }
+    ['idle', 'walk', 'jog', 'sprint'].forEach((n, i) => this.loco[n].setEffectiveWeight(free * w[i]));
+    const clampR = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    this.loco.walk.timeScale = clampR(speed / CLIP_SPEED.walk, 0.6, 2.2);
+    this.loco.jog.timeScale = clampR(speed / CLIP_SPEED.jog, 0.5, 1.6);
+    this.loco.sprint.timeScale = clampR(speed / CLIP_SPEED.sprint, 0.6, 1.5);
+    this.mixer.update(dt);
+    this.root.position.copy(a.pos); this.root.rotation.y = a.facing;
+    // Hip drop: lower the body to the lower foot's ground so neither foot floats on a slope.
+    this.model.position.y = 0; this.root.updateMatrixWorld(true);
+    let want = 0;
+    if (!a.air) {
+      const fl = new THREE.Vector3(), fr = new THREE.Vector3(); this.footL.getWorldPosition(fl); this.footR.getWorldPosition(fr);
+      want = Math.max(-0.35, Math.min(0, Math.min(heightAt(fl.x, fl.z), heightAt(fr.x, fr.z)) - a.pos.y));
+    }
+    this.hipDrop += (want - this.hipDrop) * Math.min(1, dt * 12);
+    this.model.position.y = this.hipDrop;
+    for (const m of this.mats) m.emissive.setScalar(Math.min(1, a.flash * 4) * 0.7);
+    const g = ground(a.pos.x, a.pos.z), n = new THREE.Vector3(-g.gx, 1, -g.gz).normalize();
+    this.shadow.position.set(a.pos.x, g.h + 0.05, a.pos.z);
+    this.shadow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    this.shadow.material.opacity = 0.32 * Math.max(0.2, 1 - (a.pos.y - g.h) / 3);
+  }
+}
+// Root-motion travel of a clip between two clip times, from the measured curve (30 samples a second).
+function rmAt(clip, t) {
+  const c = CLIPMETA[clip]?.rm; if (!c) return 0;
+  const f = Math.max(0, Math.min(c.length - 1, t * 30)), i = Math.floor(f), j = Math.min(c.length - 1, i + 1);
+  return c[i] + (c[j] - c[i]) * (f - i);
+}
 const P = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), vy: 0, air: false, facing: 0,
   rooted: 0, guarding: false, wasGuarding: false, guardLock: 0, sprinting: false, sprintBan: 0,
-  stamina: 1, exhausted: false, hp: 100, maxHp: 100, flash: 0, dead: 0 };
+  stamina: 1, exhausted: false, hp: 100, maxHp: 100, flash: 0, dead: 0, char: null, move: null, buffer: null, chain: 0, landFrom: 0 };
 const E = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), vy: 0, air: false, facing: Math.PI,
   hp: 120, maxHp: 120, flash: 0, dead: 0, state: 'approach', t: 0, atkCd: 0, strafe: 1, hitUsed: false,
   speed: 3.3, range: 2.4, arcDeg: 110, dmg: 12, kb: 9, reach: 1.1,
-  fleeRolled: false, fleeT: 0, fleeTo: null, lastHit: 99 };
+  fleeRolled: false, fleeT: 0, fleeTo: null, lastHit: 99, char: null, atkT: 0, atkRm: 0 };
 
 /* ---------- movement against the heightfield ------------------------------- */
 function blockedAt(a, nx, nz) {
@@ -628,10 +726,11 @@ function hurtEnemy(dmg, fromPos, kb) {
   E.hp -= fleeing ? dmg * 1.3 : dmg; E.flash = 0.18; E.lastHit = 0;
   const a = angleTo(fromPos, E.pos);
   E.vel.x += Math.sin(a) * kb; E.vel.z += Math.cos(a) * kb;
-  if (E.hp <= 0) { E.hp = 0; E.dead = 2.6; E.state = 'dead'; clearTelegraph(); lockOn = false; return; }
+  if (E.hp <= 0) { E.hp = 0; E.dead = 2.6; E.state = 'dead'; clearTelegraph(); lockOn = false; E.char.play('Death01', { keep: true, fade: 0.1 }); return; }
   if (fleeing) return;
   if (!E.fleeRolled && E.hp < E.maxHp * 0.10) { E.fleeRolled = true; if (Math.random() < 0.15) { startFlee(); return; } }
   E.state = 'stagger'; E.t = 0.12 + dmg * 0.008;
+  E.char.play(kb > 8 ? 'Hit_Knockback' : 'Hit_Chest', { rate: kb > 8 ? 1.4 : 1.2, fade: 0.05 });
 }
 function hurtPlayer(dmg, fromPos, kb) {
   if (P.dead > 0 || godMode) return;
@@ -643,15 +742,21 @@ function hurtPlayer(dmg, fromPos, kb) {
   const a = angleTo(fromPos, P.pos);
   P.vel.x += Math.sin(a) * k; P.vel.z += Math.cos(a) * k;
   P.rooted = Math.max(P.rooted, 0.2);
-  if (P.hp <= 0) { P.hp = 0; P.dead = 1.6; }
+  if (!P.guarding) { P.move = null; P.buffer = null; P.char.play('Hit_Chest', { rate: 1.2, fade: 0.05 }); }   // a hit interrupts your attack
+  if (P.hp <= 0) { P.hp = 0; P.dead = 1.6; P.move = null; P.char.play('Death01', { keep: true, fade: 0.1 }); }
 }
 
-/* ---------- player abilities (metres; provisional until clips set timing) -- */
+/* ---------- player attacks, timed by their animation clips -----------------
+   Each attack plays its clip; the hit resolves at the clip's measured hit
+   frame (peak sword-hand speed), and the body moves by the clip's own root
+   motion, pushed through collision, so a lunge travels exactly as animated.
+   Light attacks chain A, B, A...; a press during a swing is buffered.
+   ------------------------------------------------------------------------ */
 const ACT = {
-  light: { cd: 0.272, t: 0, windup: 0.05, root: 0.10, lunge: 3.1, dmg: 7,  range: 1.85, arc: 105, kb: 1.7, reach: 1.1 },
-  heavy: { cd: 0.95,  t: 0, windup: 0.28, root: 0.40, lunge: 5.6, dmg: 22, range: 2.45, arc: 155, kb: 13,  reach: 1.1 },
-  slam:  { cd: 5.00,  t: 0, windup: 0.22, root: 0.45, lunge: 0,   dmg: 16, radial: 4.4, kb: 15, reach: 1.2 },
-  bolt:  { cd: 1.20,  t: 0, windup: 0.08, root: 0.14, lunge: 0,   dmg: 11, speed: 18, life: 1.6, kb: 5.5 },
+  light: { clips: ['Sword_Regular_A', 'Sword_Regular_B'], rate: 1.15, cd: 0, t: 0, dmg: 7, range: 1.85, arc: 110, kb: 1.7, reach: 1.1 },
+  heavy: { clip: 'Sword_Attack', rate: 1.1, end: 0.62, cd: 0.95, t: 0, dmg: 22, range: 2.45, arc: 155, kb: 13, reach: 1.1 },
+  slam:  { clip: 'Sword_Regular_C', rate: 1.0, end: 0.5, cd: 5.00, t: 0, dmg: 16, radial: 4.4, kb: 15, reach: 1.2 },
+  bolt:  { clip: 'Spell_Simple_Shoot', rate: 1.0, hitTime: 0.15, cd: 1.20, t: 0, dmg: 11, speed: 18, life: 1.6, kb: 5.5 },
 };
 const pending = [];
 function resolve(name) {
@@ -665,13 +770,42 @@ function resolve(name) {
   arcFx(P.pos, P.facing, a.range, a.arc, name === 'heavy' ? 0xff9b6a : 0xffe08a, name === 'heavy' ? 0.26 : 0.17);
   if (E.dead <= 0 && inArc(P.pos, P.facing, E.pos, a.range, a.arc, a.reach)) hurtEnemy(a.dmg, P.pos, a.kb);
 }
+function canAct() { return P.dead <= 0 && P.rooted <= 0 && !P.guarding && P.guardLock <= 0 && !P.air; }
 function trigger(name) {
-  const a = ACT[name];
-  if (!a || a.t > 0 || P.rooted > 0 || P.dead > 0 || P.guarding || P.guardLock > 0) return;
+  const a = ACT[name]; if (!a) return;
+  if (P.move) {                                  // mid-swing: buffer it; light chains once the hit has landed
+    if (name === 'light' && P.move.name === 'light' && P.move.hit) startMove('light');
+    else P.buffer = name;
+    return;
+  }
+  if (a.t > 0 || !canAct()) return;
+  startMove(name);
+}
+function startMove(name) {
+  const a = ACT[name], clip = a.clips ? a.clips[P.chain % a.clips.length] : a.clip;
+  P.chain = name === 'light' ? P.chain + 1 : 0;
+  const meta = CLIPMETA[clip], rate = a.rate * TUNE.attackRate;
   if (P.sprinting) { P.sprinting = false; P.sprintBan = 0.3; }
-  a.t = a.cd; P.rooted = Math.max(P.rooted, a.root);
-  if (a.lunge) { const f = new THREE.Vector3(Math.sin(P.facing), 0, Math.cos(P.facing)); pending.push({ at: a.windup, fn: () => P.vel.addScaledVector(f, a.lunge) }); }
-  pending.push({ at: a.windup, fn: () => resolve(name) });
+  a.t = a.cd; P.buffer = null;
+  P.vel.x *= 0.2; P.vel.z *= 0.2;
+  P.move = { name, clip, t: 0, rate, hit: false, rmPrev: 0,
+    hitAt: (a.hitTime ?? meta.hitTime) / rate, end: meta.duration * (a.end ?? 1) / rate };
+  P.char.play(clip, { rate, fade: 0.06 });
+}
+function updateMove(dt) {
+  const m = P.move; if (!m) return;
+  m.t += dt;
+  const ct = Math.min(m.t * m.rate, CLIPMETA[m.clip].duration), z = rmAt(m.clip, ct), dz = (z - m.rmPrev) * TUNE.rootMotion;
+  m.rmPrev = z;
+  if (dz) tryMove(P, Math.sin(P.facing) * dz, Math.cos(P.facing) * dz);
+  if (!m.hit && m.t >= m.hitAt) { m.hit = true; resolve(m.name); }
+  if (m.hit && P.buffer === 'light' && m.name === 'light') { startMove('light'); return; }
+  if (m.t >= m.end) {
+    P.move = null;
+    const b = P.buffer; P.buffer = null;
+    if (b && ACT[b].t <= 0 && canAct()) startMove(b);
+    else { if (m.name === 'light') P.chain = 0; P.char.stop(0.22); }
+  }
 }
 
 /* ---------- input layer: actions and axes ----------------------------------
@@ -730,7 +864,7 @@ addEventListener('keydown', e => {
   if (code === binds.heavy) trigger('heavy');
   if (code === binds.slam) trigger('slam');
   if (code === binds.bolt) trigger('bolt');
-  if (code === binds.jump && !P.air && P.rooted <= 0 && P.dead <= 0) { P.vy = Math.sqrt(2 * TUNE.gravity * TUNE.jumpApex); P.air = true; }
+  if (code === binds.jump && !P.air && P.rooted <= 0 && P.dead <= 0 && !P.move) { P.vy = Math.sqrt(2 * TUNE.gravity * TUNE.jumpApex); P.air = true; }
 });
 addEventListener('keyup', e => down.delete(normCode(e.code)));
 addEventListener('blur', () => down.clear());
@@ -832,7 +966,7 @@ function spawnEnemy() {
   E.pos.set(spot.x, spot.h, spot.z); E.vel.set(0, 0, 0); E.vy = 0; E.air = false;
   E.hp = E.maxHp; E.state = 'approach'; E.t = 0; E.atkCd = 0.8; E.dead = 0;
   E.fleeRolled = false; E.fleeTo = null; E.lastHit = 99;
-  enemyArt.g.rotation.set(0, 0, 0); clearTelegraph();
+  E.char.reset(); clearTelegraph();
 }
 function nearestWalkable(x, z, minD) {
   for (let r = minD; r < 30; r += 1) for (let k = 0; k < 16; k++) {
@@ -844,7 +978,18 @@ function nearestWalkable(x, z, minD) {
 
 /* ---------- enemy AI ---------------------------------------------------------- */
 let telegraph = null;
-function startTelegraph() { clearTelegraph(); telegraph = arcFx(E.pos, E.facing, E.range, E.arcDeg, 0xff3b30, 999, 0.25); }
+// The enemy's swing is timed so its hit frame lands exactly when the telegraph ends.
+const E_ATTACK = 'Sword_Attack', E_WINDUP = 0.5;
+function startTelegraph() {
+  clearTelegraph(); telegraph = arcFx(E.pos, E.facing, E.range, E.arcDeg, 0xff3b30, 999, 0.25);
+  E.atkRate = CLIPMETA[E_ATTACK].hitTime / E_WINDUP; E.atkT = 0; E.atkRm = 0;
+  E.char.play(E_ATTACK, { rate: E.atkRate, stopAt: CLIPMETA[E_ATTACK].hitTime + 0.45, fade: 0.08 });
+}
+function enemyRootMotion(dt) {
+  E.atkT += dt;
+  const z = rmAt(E_ATTACK, Math.min(E.atkT * E.atkRate, CLIPMETA[E_ATTACK].hitTime + 0.2)), dz = (z - E.atkRm) * TUNE.rootMotion;
+  E.atkRm = z; if (dz) tryMove(E, Math.sin(E.facing) * dz, Math.cos(E.facing) * dz);
+}
 function clearTelegraph() {
   if (!telegraph) return;
   const i = fxPool.indexOf(telegraph); if (i >= 0) fxPool.splice(i, 1);
@@ -864,7 +1009,6 @@ const FLEE_REGEN = 2.0, FLEE_RETURN = 0.40;
 function enemyAI(dt) {
   if (E.dead > 0) {
     E.dead -= dt;
-    enemyArt.g.rotation.z = Math.min(Math.PI / 2, enemyArt.g.rotation.z + dt * 4);
     if (E.dead <= 0) spawnEnemy();
     E.vel.multiplyScalar(Math.exp(-6 * dt)); physics(E, dt); return;
   }
@@ -896,7 +1040,7 @@ function enemyAI(dt) {
       else if (E.t <= 0) { E.state = 'circle'; E.t = 0.6; E.atkCd = 0.5; }
       break;
     case 'windup':
-      face(); E.vel.multiplyScalar(Math.exp(-9 * dt));
+      face(); E.vel.multiplyScalar(Math.exp(-9 * dt)); enemyRootMotion(dt);
       if (d > E.range - 0.7) steer(toP, E.speed * 0.55);
       if (telegraph) {
         telegraph.g.position.set(E.pos.x, E.pos.y + 0.15, E.pos.z); telegraph.g.rotation.y = E.facing;
@@ -905,10 +1049,10 @@ function enemyAI(dt) {
       if (E.t <= 0) {
         E.state = 'strike'; E.t = 0.18; E.hitUsed = false; clearTelegraph();
         arcFx(E.pos, E.facing, E.range, E.arcDeg, 0xff5a4a, 0.24, 0.8);
-        E.vel.x += Math.sin(E.facing) * 6.5; E.vel.z += Math.cos(E.facing) * 6.5;
       }
       break;
     case 'strike':
+      enemyRootMotion(dt);
       if (!E.hitUsed && !P.air && inArc(E.pos, E.facing, P.pos, E.range + 0.3, E.arcDeg, E.reach)) { hurtPlayer(E.dmg, E.pos, E.kb); E.hitUsed = true; }
       if (E.t <= 0) { E.state = 'recover'; E.t = 0.45; }
       E.vel.multiplyScalar(Math.exp(-3 * dt)); break;
@@ -917,6 +1061,7 @@ function enemyAI(dt) {
       if (E.t <= 0) { E.state = 'circle'; E.t = 0.6 + Math.random() * 0.7; E.atkCd = 1.0; E.strafe = strafeBag.next(); }
       break;
     case 'stagger':
+      if (telegraph) E.char.stop(0.1);
       clearTelegraph(); E.vel.multiplyScalar(Math.exp(-4 * dt));
       if (E.t <= 0) { E.state = 'approach'; E.atkCd = Math.max(E.atkCd, 0.35); }
       break;
@@ -1029,7 +1174,9 @@ function renderTab() {
       ${slider('slam radius', ACT.slam, 'radial', 1, 8, 0.1, ' m')}
       ${slider('bolt speed', ACT.bolt, 'speed', 5, 40, 1, ' m/s')}
       ${slider('vertical reach', ACT.light, 'reach', 0.3, 3, 0.1, ' m', v => { ACT.heavy.reach = v; ACT.slam.reach = v + 0.1; })}
-      <div class="note">Attack numbers are provisional: they will be re-timed to the animation clips.</div>
+      ${slider('attack speed', TUNE, 'attackRate', 0.5, 2, 0.05, '×')}
+      ${slider('lunge (root motion)', TUNE, 'rootMotion', 0, 2, 0.05, '×')}
+      <div class="note">Hits land on each clip's measured hit frame; lunges follow the clip's own root motion.</div>
       </div></div>`;
   else if (tab === 'Enemies') body.innerHTML = `
       <div class="g3">${toggle('Freeze enemy', () => freezeAI, v => freezeAI = v)}${button('Force rout', () => { if (E.dead <= 0) { startFlee(); setPaused(false); } })}${button('Respawn', () => { spawnEnemy(); setPaused(false); })}</div>
@@ -1092,7 +1239,8 @@ function resetFight() {
   const [x, z] = MAP.start;
   P.pos.set(x, heightAt(x, z), z); P.vel.set(0, 0, 0); P.vy = 0; P.air = false;
   P.hp = P.maxHp; P.dead = 0; P.stamina = 1; P.exhausted = false; lockOn = false;
-  P.rooted = 0; P.guardLock = 0; P.sprintBan = 0;
+  P.rooted = 0; P.guardLock = 0; P.sprintBan = 0; P.move = null; P.buffer = null; P.chain = 0; P.flash = 0;
+  P.char.reset();
   pending.length = 0;
   for (let i = bolts.length - 1; i >= 0; i--) removeBolt(i);
   for (const k in ACT) ACT[k].t = 0;
@@ -1104,12 +1252,6 @@ function resetFight() {
 /* ---------- loop -------------------------------------------------------------------- */
 let last = performance.now(), fpsAcc = 0, fpsN = 0, hudClock = 0;
 const WHITE = new THREE.Color(0xffffff), FLEE_TINT = new THREE.Color(0xdfe9ff), UP = new THREE.Vector3(0, 1, 0);
-function placeShadow(art, a) {
-  const g = ground(a.pos.x, a.pos.z), n = new THREE.Vector3(-g.gx, 1, -g.gz).normalize();
-  art.shadow.position.set(a.pos.x, g.h + 0.05, a.pos.z);
-  art.shadow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-  art.shadow.material.opacity = 0.32 * Math.max(0.2, 1 - (a.pos.y - g.h) / 3);
-}
 function frame(now) {
   const raw = Math.min(0.05, (now - last) / 1000); last = now;
   fpsAcc += raw; fpsN++;
@@ -1126,14 +1268,16 @@ function frame(now) {
   if (P.dead > 0) { P.dead -= dt; if (P.dead <= 0) resetFight(); }
 
   // Movement is camera-relative: forward is where the camera looks.
-  const m = (P.rooted > 0 || P.dead > 0) ? { x: 0, y: 0 } : INPUT.move();
+  updateMove(dt);
+  const m = (P.rooted > 0 || P.dead > 0 || P.move) ? { x: 0, y: 0 } : INPUT.move();
   const fwd = new THREE.Vector3(-Math.sin(RIG.yaw), 0, -Math.cos(RIG.yaw)), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   const wish = fwd.multiplyScalar(m.y).addScaledVector(right, m.x);
   if (wish.lengthSq() > 1) wish.normalize();
   if (P.stamina <= 0.001) P.exhausted = true;
   if (P.exhausted && P.stamina >= TUNE.windedUntil) P.exhausted = false;
-  P.guarding = isDown('guard') && !P.exhausted && P.rooted <= 0 && !P.air && P.dead <= 0;
-  if (P.wasGuarding && !P.guarding) P.guardLock = 0.12;
+  P.guarding = isDown('guard') && !P.exhausted && P.rooted <= 0 && !P.air && P.dead <= 0 && !P.move;
+  if (P.guarding && !P.wasGuarding) P.char.play('Sword_Block', { hold: 0.32, fade: 0.08 });
+  if (P.wasGuarding && !P.guarding) { P.guardLock = 0.12; if (P.char.oneName === 'Sword_Block') P.char.stop(0.15); }
   P.wasGuarding = P.guarding;
   P.sprinting = isDown('sprint') && !P.exhausted && !P.guarding && P.sprintBan <= 0 && wish.lengthSq() > 0 && P.dead <= 0;
   const drain = (P.guarding ? TUNE.guardDrain : 0) + (P.sprinting ? TUNE.sprintDrain : 0);
@@ -1145,20 +1289,21 @@ function frame(now) {
   if (wish.lengthSq() > 0) {
     const k = 1 - Math.exp(-(P.air ? TUNE.accelAir : TUNE.accelGround) * dt);
     P.vel.x += (wish.x * top - P.vel.x) * k; P.vel.z += (wish.z * top - P.vel.z) * k;
-  } else if (!P.air) { const k = Math.exp(-TUNE.grip * dt); P.vel.x *= k; P.vel.z *= k; }
+  } else if (!P.air) { const k = Math.exp(-(P.move ? 14 : TUNE.grip) * dt); P.vel.x *= k; P.vel.z *= k; }
+  const wasAir = P.air; if (P.air) P.landFrom = Math.max(P.landFrom, P.pos.y);
   const g = physics(P, dt);
+  if (wasAir && !P.air) {                             // landing: a short crouch after a real drop
+    if (P.landFrom - P.pos.y > 0.6 && !P.move && P.dead <= 0) P.char.play('Jump_Land', { rate: 1.6, from: 0.15, stopAt: 0.75, fade: 0.05 });
+    P.landFrom = 0;
+  } else if (!P.air) P.landFrom = 0;
   const spd = Math.hypot(P.vel.x, P.vel.z);
   if (lockOn && E.dead <= 0) P.facing += wrapPi(angleTo(P.pos, E.pos) - P.facing) * Math.min(1, dt * 12);
   else if (spd > 0.4) P.facing += wrapPi(Math.atan2(P.vel.x, P.vel.z) - P.facing) * Math.min(1, dt * 15);
 
   enemyAI(dt);
 
-  playerArt.g.position.copy(P.pos); playerArt.g.rotation.y = P.facing;
-  enemyArt.g.position.copy(E.pos); enemyArt.g.rotation.y = E.facing;
-  playerArt.mat.color.copy(playerArt.base).lerp(WHITE, P.flash * 4);
-  const fleeing = E.state === 'flee' || E.state === 'regroup';
-  enemyArt.mat.color.copy(enemyArt.base).lerp(FLEE_TINT, fleeing ? 0.55 : 0).lerp(WHITE, E.flash * 4);
-  placeShadow(playerArt, P); placeShadow(enemyArt, E);
+  P.char.update(dt, P, P.move ? 0 : spd);
+  E.char.update(dt, E, E.dead > 0 ? 0 : Math.hypot(E.vel.x, E.vel.z));
 
   for (let i = fxPool.length - 1; i >= 0; i--) {
     const f = fxPool[i]; if (f === telegraph) continue;
@@ -1205,11 +1350,15 @@ function frame(now) {
 /* ---------- start --------------------------------------------------------------------- */
 layout(); renderControls(); setZoom(CAM.dist);
 for (const [k, id] of [['light', 'nL'], ['heavy', 'nH'], ['slam', 'nI'], ['bolt', 'nO']]) $(id).textContent = `${k} ${ACT[k].dmg} dmg`;
-window.__arena = { P, E, TERRAIN, TREES, COLLIDERS, TUNE, CAM, RIG, WORLD, ACT, pending, bolts, camera,
+window.__arena = { P, E, TERRAIN, TREES, COLLIDERS, TUNE, CAM, RIG, WORLD, ACT, pending, bolts, camera, CLIPMETA: () => CLIPMETA,
   ground, heightAt, walkableAt, physics, resetFight, spawnEnemy, startFlee, trigger, loadMap, testMap, jumpTo, colourTerrain,
   setFreeze: v => { freezeAI = v; }, setLock: v => { lockOn = v; }, setZoom, layout, updateCamera, updateFades,
   get state() { return { lockOn, paused, MAP }; } };
 try {
+  $('loadMsg').textContent = 'Loading characters…';
+  await loadCharacters();
+  P.char = new Character('hero', 0xc9ced6, true);
+  E.char = new Character('enemy', 0x3a3d44, false);   // enemies carry a dark, red-edged blade
   await loadMap(testMap());
   $('loading').style.display = 'none';
 } catch (e) {
