@@ -1,4 +1,4 @@
-# Hex Village — Build Checklist
+# WarLord — Build Checklist
 
 *Living document. Updated as work lands. Last updated 2 December 2026, after arena v5.*
 

@@ -29,7 +29,7 @@ with sync_playwright() as p:
     pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
-    pg.goto('http://127.0.0.1:8776/hexvillage/index.html')
+    pg.goto('http://127.0.0.1:8776/warlord/index.html')
     pg.wait_for_function("document.getElementById('loading').style.display === 'none'", timeout=90000)
     pg.wait_for_timeout(1500)
     info = pg.evaluate('() => ({ trees: __arena.TREES.length, colliders: __arena.COLLIDERS.length, map: __arena.state.MAP.name })')

@@ -1,4 +1,4 @@
-# Hex Village — v5 Plan
+# WarLord — v5 Plan
 
 *Agreed 2 December 2026. The move from hex tiles and pixel sprites to a metric heightfield, 3D characters and a perspective camera. Supersedes the hex and sprite sections of the Design Overview until that doc is rewritten after v5 lands.*
 
@@ -93,6 +93,15 @@ Measured from the files. Heights are in metres, matching the character's 1.81 m.
 - **Placeholder look.** The free base characters wear plain bodysuits. Clothing and armour come later.
 - **Combat clips available now:** Sword Regular A, B and C for the light chain; Sword Heavy Combo; Sword Block for guard; Sword Dash; Hit Knockback; Zombie Walk and Zombie Scratch for a first enemy.
 - **Consequence:** attack timings will move to match the clips, so every number in the attack table is provisional until step three.
+
+### Decided 2 December
+
+| Question | Decision | Consequence accepted |
+|---|---|---|
+| Who moves the character | Hybrid: code drives walking and running; attacks and dashes use the clips' root motion | Some foot slide while running until speeds are matched to clips |
+| Feet on uneven ground | Drop the hips to the lower foot now; foot IK later | The upper foot dips slightly on steep slopes until IK lands |
+| Hit checks | Arcs, fired at the frame the swing connects | Rarely, a hit lands where the blade visibly missed |
+| Locomotion clips | Universal Animation Library 1, free Standard version, 45 animations | Character work starts once it is uploaded |
 
 ---
 
